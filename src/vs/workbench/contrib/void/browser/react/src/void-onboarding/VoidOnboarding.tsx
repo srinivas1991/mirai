@@ -5,12 +5,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useAccessor, useIsDark, useSettingsState } from '../util/services.js';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, ExternalLink } from 'lucide-react';
 import { OneClickSwitchButton } from '../void-settings-tsx/Settings.js';
 import ErrorBoundary from '../sidebar-tsx/ErrorBoundary.js';
 import { isLinux } from '../../../../../../../base/common/platform.js';
+import { ColorScheme } from '../../../../../../../platform/theme/common/theme.js';
 
-const OVERRIDE_VALUE = false
+const OVERRIDE_VALUE = true
 
 export const VoidOnboarding = () => {
 
@@ -23,8 +24,10 @@ export const VoidOnboarding = () => {
 		<div className={`@@void-scope ${isDark ? 'dark' : ''}`}>
 			<div
 				className={`
-					bg-void-bg-3 fixed top-0 right-0 bottom-0 left-0 width-full z-[99999]
+					fixed top-0 right-0 bottom-0 left-0 width-full z-[99999]
 					transition-all duration-1000 ${isOnboardingComplete ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'}
+					bg-gradient-to-br from-[#0a0a0a] via-[#0f0f1a] to-[#1a1a2e]
+					text-void-fg-1
 				`}
 				style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
 			>
@@ -45,12 +48,21 @@ const VoidIcon = () => {
 	useEffect(() => {
 		// void icon style
 		const updateTheme = () => {
-			const theme = themeService.getColorTheme().type
-			const isDark = theme === ColorScheme.DARK || theme === ColorScheme.HIGH_CONTRAST_DARK
-			if (divRef.current) {
-				divRef.current.style.maxWidth = '220px'
-				divRef.current.style.opacity = '50%'
-				divRef.current.style.filter = isDark ? '' : 'invert(1)' //brightness(.5)
+			try {
+				const theme = themeService.getColorTheme().type
+				const isDark = theme === ColorScheme.DARK || theme === ColorScheme.HIGH_CONTRAST_DARK
+				if (divRef.current) {
+					divRef.current.style.maxWidth = '280px'
+					divRef.current.style.opacity = '80%'
+					divRef.current.style.filter = isDark ? 'drop-shadow(0 0 40px rgba(123, 143, 255, 0.3))' : 'invert(1)' //brightness(.5)
+				}
+			} catch (error) {
+				console.warn('VoidIcon: Error updating theme, using defaults:', error)
+				// Fallback styling
+				if (divRef.current) {
+					divRef.current.style.maxWidth = '280px'
+					divRef.current.style.opacity = '80%'
+				}
 			}
 		}
 		updateTheme()
@@ -92,7 +104,7 @@ const PreviousButton = ({ onClick, ...props }: { onClick: () => void } & React.B
 	return (
 		<button
 			onClick={onClick}
-			className="px-6 py-2 rounded text-void-fg-3 opacity-80 hover:brightness-115 duration-600 transition-all"
+			className="px-6 py-3 rounded-lg text-[#C4B5FD] bg-[#1a1a2e] hover:bg-[#2a2a3e] border border-[#7B8FFF]/30 transition-all duration-200 hover:scale-105 font-medium"
 			{...props}
 		>
 			Back
@@ -110,10 +122,10 @@ const OnboardingPageShell = ({ top, bottom, content, hasMaxWidth = true, classNa
 	className?: string,
 }) => {
 	return (
-		<div className={`h-[80vh] text-lg flex flex-col gap-4 w-full mx-auto ${hasMaxWidth ? 'max-w-[600px]' : ''} ${className}`}>
+		<div className={`h-[80vh] text-lg flex flex-col w-full mx-auto ${hasMaxWidth ? 'max-w-[700px]' : ''} ${className}`}>
 			{top && <FadeIn className='w-full mb-auto pt-16'>{top}</FadeIn>}
-			{content && <FadeIn className='w-full my-auto'>{content}</FadeIn>}
-			{bottom && <div className='w-full pb-8'>{bottom}</div>}
+			{content && <FadeIn className='w-full flex-1 flex items-center justify-center px-4'>{content}</FadeIn>}
+			{bottom && <div className='w-full mt-auto pb-8 px-4'>{bottom}</div>}
 		</div>
 	)
 }
@@ -177,24 +189,13 @@ const PrimaryActionButton = ({ children, className, ringSize, ...props }: { chil
 			type='button'
 			className={`
 				flex items-center justify-center
-
-				text-white dark:text-black
-				bg-black/90 dark:bg-white/90
-
-				${ringSize === 'xl' ? `
-					gap-2 px-16 py-8
-					transition-all duration-300 ease-in-out
-					`
-					: ringSize === 'screen' ? `
-					gap-2 px-16 py-8
-					transition-all duration-1000 ease-in-out
-					`: ringSize === undefined ? `
-					gap-1 px-4 py-2
-					transition-all duration-300 ease-in-out
-				`: ''}
-
-				rounded-lg
-				group
+				text-black font-semibold
+				bg-gradient-to-r from-[#7B8FFF] to-[#8B9FFF]
+				hover:from-[#8B9FFF] hover:to-[#9BAFFF]
+				gap-2 px-8 py-3 text-base
+				rounded-lg shadow-lg shadow-[#7B8FFF]/20
+				group transform hover:scale-105
+				transition-all duration-300 ease-in-out
 				${className}
 			`}
 			{...props}
@@ -203,7 +204,7 @@ const PrimaryActionButton = ({ children, className, ringSize, ...props }: { chil
 			<ChevronRight
 				className={`
 					transition-all duration-300 ease-in-out
-
+					w-5 h-5
 					transform
 					group-hover:translate-x-1
 					group-active:translate-x-1
@@ -224,8 +225,8 @@ const VoidOnboardingContent = () => {
 
 	const [pageIndex, setPageIndex] = useState(0)
 
-	const lastPageButtons = <div className="max-w-[600px] w-full mx-auto flex flex-col items-end">
-		<div className="flex items-center gap-2">
+	const lastPageButtons = <div className="w-full flex justify-center items-center">
+		<div className="flex items-center gap-3">
 			<PreviousButton
 				onClick={() => { setPageIndex(pageIndex - 1) }}
 			/>
@@ -234,7 +235,6 @@ const VoidOnboardingContent = () => {
 					voidSettingsService.setGlobalSetting('isOnboardingComplete', true);
 					voidMetricsService.capture('Completed Onboarding', {})
 				}}
-				ringSize={voidSettingsState.globalSettings.isOnboardingComplete ? 'screen' : undefined}
 			>Start Using Mirai</PrimaryActionButton>
 		</div>
 	</div>
@@ -251,13 +251,17 @@ const VoidOnboardingContent = () => {
 		0: <OnboardingPageShell
 			content={
 				<div className='flex flex-col items-center gap-8'>
-					<div className="text-5xl font-light text-center">Welcome to Mirai</div>
-
-					{/* Slice of Mirai image */}
-					<div className='max-w-md w-full h-[30vh] mx-auto flex items-center justify-center'>
-						{!isLinux && <VoidIcon />}
+					<div className="text-5xl font-bold text-center bg-gradient-to-r from-[#7B8FFF] via-[#8B9FFF] to-[#9BAFFF] bg-clip-text text-transparent leading-tight">
+						Welcome to Mirai
+					</div>
+					<div className="text-xl text-center text-[#C4B5FD] max-w-xl leading-relaxed">
+						Your AI-powered code editor with intelligent assistance
 					</div>
 
+					{/* Mirai logo/icon */}
+					<div className='max-w-sm w-full h-[30vh] mx-auto flex items-center justify-center'>
+						{!isLinux && <VoidIcon />}
+					</div>
 
 					<FadeIn
 						delayMs={1000}
@@ -274,16 +278,19 @@ const VoidOnboardingContent = () => {
 		/>,
 
 		1: <OnboardingPageShell
-
 			content={
-				<div>
-					<div className="text-5xl font-light text-center">Settings and Themes</div>
+				<div className="flex flex-col items-center w-full max-w-md mx-auto">
+					<div className="text-5xl font-bold text-center bg-gradient-to-r from-[#7B8FFF] via-[#8B9FFF] to-[#9BAFFF] bg-clip-text text-transparent mb-16 leading-tight">
+						Settings and Themes
+					</div>
 
-					<div className="mt-8 text-center flex flex-col items-center gap-4 w-full max-w-md mx-auto">
-						<h4 className="text-void-fg-3 mb-4">Transfer your settings from an existing editor?</h4>
-						<OneClickSwitchButton className='w-full px-4 py-2' fromEditor="VS Code" />
-						<OneClickSwitchButton className='w-full px-4 py-2' fromEditor="Cursor" />
-						<OneClickSwitchButton className='w-full px-4 py-2' fromEditor="Windsurf" />
+					<div className="flex flex-col items-center gap-8 w-full">
+						<h4 className="text-[#C4B5FD] text-lg font-normal text-center">Transfer your settings from an existing editor?</h4>
+						<div className="w-full space-y-4">
+							<OneClickSwitchButton className='w-full px-6 py-4 bg-[#1a1a2e] hover:bg-[#2a2a3e] border border-[#7B8FFF]/30 rounded-lg transition-all duration-200 hover:border-[#8B9FFF]/50 text-[#C4B5FD] font-medium' fromEditor="VS Code" />
+							<OneClickSwitchButton className='w-full px-6 py-4 bg-[#1a1a2e] hover:bg-[#2a2a3e] border border-[#7B8FFF]/30 rounded-lg transition-all duration-200 hover:border-[#8B9FFF]/50 text-[#C4B5FD] font-medium' fromEditor="Cursor" />
+							<OneClickSwitchButton className='w-full px-6 py-4 bg-[#1a1a2e] hover:bg-[#2a2a3e] border border-[#7B8FFF]/30 rounded-lg transition-all duration-200 hover:border-[#8B9FFF]/50 text-[#C4B5FD] font-medium' fromEditor="Windsurf" />
+						</div>
 					</div>
 				</div>
 			}

@@ -136,9 +136,9 @@ class GenerateCommitMessageService extends Disposable implements IGenerateCommit
 	/** LLM Functions */
 
 	private sendLLMMessage(messages: LLMChatMessage[], separateSystemMessage: string, modelOptions: ModelOptions): Promise<string> {
-		return new Promise((resolve, reject) => {
+		return new Promise(async (resolve, reject) => {
 
-			this.llmRequestId = this.llmMessageService.sendLLMMessage({
+			this.llmRequestId = await this.llmMessageService.sendLLMMessage({
 				messagesType: 'chatMessages',
 				messages,
 				separateSystemMessage,

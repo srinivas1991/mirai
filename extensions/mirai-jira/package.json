@@ -154,6 +154,12 @@
 				"icon": "$(graph)"
 			},
 			{
+				"command": "mirai-jira.analyzeSpecificSprint.mcp",
+				"title": "Analyze Sprint (MCP Enhanced)",
+				"category": "Mirai Jira",
+				"icon": "$(graph)"
+			},
+			{
 				"command": "mirai-jira.configureGitHubToken",
 				"title": "Configure GitHub Token",
 				"category": "Mirai Jira",
@@ -188,6 +194,24 @@
 			"title": "Discover Repositories with AI",
 			"category": "Mirai Jira",
 			"icon": "$(search)"
+		},
+		{
+			"command": "mirai-jira.designWithAI",
+			"title": "Design with AI",
+			"category": "Mirai Jira",
+			"icon": "$(symbol-structure)"
+		},
+		{
+			"command": "mirai-jira.designWithAI.mcp",
+			"title": "Design with AI (MCP)",
+			"category": "Mirai Jira",
+			"icon": "$(symbol-structure)"
+		},
+		{
+			"command": "mirai-jira.listMCPTools",
+			"title": "Debug: List MCP Tools",
+			"category": "Mirai Jira",
+			"icon": "$(debug)"
 		}
 	],
 		"views": {
@@ -414,19 +438,34 @@
 					"group": "ai@1"
 				},
 				{
+					"command": "mirai-jira.analyzeSpecificSprint.mcp",
+					"when": "view == mirai-jira-issues && viewItem == sprint",
+					"group": "ai@2"
+				},
+				{
 					"command": "mirai-jira.discussIssueWithAI",
-					"when": "view == mirai-jira-issues && viewItem == issue",
+					"when": "view == mirai-jira-issues && (viewItem == issue || viewItem == design-issue || viewItem == story || viewItem == design-story)",
 					"group": "ai@1"
 				},
 				{
 					"command": "mirai-jira.estimateComplexity",
-					"when": "view == mirai-jira-issues && viewItem == issue",
+					"when": "view == mirai-jira-issues && (viewItem == issue || viewItem == design-issue || viewItem == story || viewItem == design-story)",
 					"group": "ai@2"
 				},
 				{
 					"command": "mirai-jira.discoverReposForTicket",
-					"when": "view == mirai-jira-issues && viewItem == issue",
+					"when": "view == mirai-jira-issues && (viewItem == issue || viewItem == design-issue || viewItem == story || viewItem == design-story)",
 					"group": "ai@3"
+				},
+				{
+					"command": "mirai-jira.designWithAI",
+					"when": "view == mirai-jira-issues && (viewItem == design-issue || viewItem == design-story)",
+					"group": "ai@4"
+				},
+				{
+					"command": "mirai-jira.designWithAI.mcp",
+					"when": "view == mirai-jira-issues && (viewItem == design-issue || viewItem == design-story)",
+					"group": "ai@5"
 				}
 			]
 		}

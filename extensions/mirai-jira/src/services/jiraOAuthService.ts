@@ -10,7 +10,7 @@ export interface JiraOAuthConfig {
 }
 
 export class JiraOAuthService {
-	private static readonly DEFAULT_SCOPE = 'read:jira-user read:jira-work write:jira-work';
+	private static readonly DEFAULT_SCOPE = 'read:jira-user read:jira-work write:jira-work read:confluence-content.all write:confluence-content read:user:confluence';
 	private static readonly DEFAULT_AUDIENCE = 'api.atlassian.com';
 
 	private uriHandler?: vscode.Disposable;
@@ -71,7 +71,7 @@ export class JiraOAuthService {
 		config.redirectUri = redirectUriString.split('?')[0]; // Remove query parameters
 
 		console.log('[Jira OAuth Debug] Redirect URI:', config.redirectUri);
-		return new Promise(async (resolve, reject) => {
+		return new Promise((resolve, reject) => {
 			// Register URI handler for OAuth callback
 			this.uriHandler = vscode.window.registerUriHandler({
 				handleUri: async (uri: vscode.Uri) => {
@@ -126,12 +126,15 @@ export class JiraOAuthService {
 			console.log('[Jira OAuth Debug] Authorization URL:', authUrl);
 
 			// Try to open the URL
-			const opened = await vscode.env.openExternal(vscode.Uri.parse(authUrl));
-			if (!opened) {
+			vscode.env.openExternal(vscode.Uri.parse(authUrl)).then(opened => {
+				if (!opened) {
+					this.cleanup();
+					reject(new Error('Failed to open browser for authentication'));
+				}
+			}, (error: any) => {
 				this.cleanup();
-				reject(new Error('Failed to open browser for authentication'));
-				return;
-			}
+				reject(new Error(`Failed to open browser: ${error.message}`));
+			});
 
 			// Set a timeout for the authentication process (5 minutes)
 			setTimeout(() => {
@@ -180,6 +183,24 @@ export class JiraOAuthService {
 
 			const tokenData = tokenResponse.data;
 
+			// Log the FULL token response for debugging
+			console.log('[Jira OAuth Debug] ===== FULL TOKEN RESPONSE =====');
+			console.log('[Jira OAuth Debug] Status:', tokenResponse.status);
+			console.log('[Jira OAuth Debug] Response Headers:', tokenResponse.headers);
+			console.log('[Jira OAuth Debug] Full Response Body:', JSON.stringify(tokenData, null, 2));
+			console.log('[Jira OAuth Debug] ================================');
+
+			// Extract and log token details
+			const accessToken = tokenData.access_token;
+			const refreshToken = tokenData.refresh_token;
+			const scope = tokenData.scope;
+
+			console.log('[Jira OAuth Debug] Access Token (first 50 chars):', accessToken?.substring(0, 50) + '...');
+			console.log('[Jira OAuth Debug] Refresh Token (first 50 chars):', refreshToken?.substring(0, 50) + '...');
+			console.log('[Jira OAuth Debug] Granted Scopes:', scope);
+			console.log('[Jira OAuth Debug] Token Type:', tokenData.token_type);
+			console.log('[Jira OAuth Debug] Expires In:', tokenData.expires_in);
+
 			if (tokenData.error) {
 				throw new Error(`Token exchange error: ${tokenData.error}`);
 			}
@@ -193,6 +214,14 @@ export class JiraOAuthService {
 			});
 
 			const resources = resourcesResponse.data;
+
+			// Log the FULL accessible resources response
+			console.log('[Jira OAuth Debug] ===== ACCESSIBLE RESOURCES RESPONSE =====');
+			console.log('[Jira OAuth Debug] Resources Status:', resourcesResponse.status);
+			console.log('[Jira OAuth Debug] Full Resources Response:', JSON.stringify(resources, null, 2));
+			console.log('[Jira OAuth Debug] Number of accessible resources:', resources.length);
+			console.log('[Jira OAuth Debug] ==========================================');
+
 			if (!resources || resources.length === 0) {
 				throw new Error('No accessible Jira instances found for this account');
 			}

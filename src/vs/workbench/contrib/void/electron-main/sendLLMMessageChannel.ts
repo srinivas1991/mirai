@@ -74,6 +74,18 @@ export class LLMMessageChannel implements IServerChannel {
 			else if (command === 'abort') {
 				await this._callAbort(params)
 			}
+			else if (command === 'ragQuery') {
+				return await this._callRAGQuery(params)
+			}
+			else if (command === 'ragKBCreate') {
+				return await this._callRAGKBCreate(params)
+			}
+			else if (command === 'ragKBDelete') {
+				return await this._callRAGKBDelete(params)
+			}
+			else if (command === 'ragKBIndex') {
+				return await this._callRAGKBIndex(params)
+			}
 			else if (command === 'ollamaList') {
 				this._callOllamaList(params)
 			}
@@ -149,6 +161,123 @@ export class LLMMessageChannel implements IServerChannel {
 		sendLLMMessageToProviderImplementation[providerName].list(mainThreadParams)
 	}
 
+	private async _callRAGQuery(params: any): Promise<any> {
+		const { query, knowledgeBaseId, backendEndpoint, miraiToken } = params;
+
+		try {
+			const response = await fetch(`${backendEndpoint}/api/v1/rag-query`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'Authorization': `Bearer ${miraiToken}`
+				},
+				body: JSON.stringify({
+					query,
+					knowledgeBaseId
+				})
+			});
+
+			if (!response.ok) {
+				console.warn('[RAG Query] Failed:', response.statusText);
+				const errorText = await response.text();
+				return {
+					responsePayload: {
+						success: false,
+						answer: `API Error: ${response.status} ${response.statusText}\n${errorText}`
+					}
+				};
+			}
+
+			const jsonResponse = await response.json();
+			return jsonResponse;
+		} catch (error) {
+			console.error('[RAG Query] Error:', error);
+			return {
+				responsePayload: {
+					success: false,
+					answer: `Error: ${error}`
+				}
+			};
+		}
+	}
+
+	private async _callRAGKBCreate(params: any): Promise<any> {
+		const { name, description, backendEndpoint, miraiToken } = params;
+
+		try {
+			const response = await fetch(`${backendEndpoint}/api/v1/knowledge-base`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'Authorization': `Bearer ${miraiToken}`
+				},
+				body: JSON.stringify({
+					action: 'create',
+					name,
+					description
+				})
+			});
+
+			if (!response.ok) {
+				throw new Error(`Failed to create KB: ${response.statusText}`);
+			}
+
+			return await response.json();
+		} catch (error) {
+			console.error('[RAG KB Create] Error:', error);
+			return null;
+		}
+	}
+
+	private async _callRAGKBDelete(params: any): Promise<void> {
+		const { knowledgeBaseId, backendEndpoint, miraiToken } = params;
+
+		try {
+			await fetch(`${backendEndpoint}/api/v1/knowledge-base`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'Authorization': `Bearer ${miraiToken}`
+				},
+				body: JSON.stringify({
+					action: 'delete',
+					id: knowledgeBaseId
+				})
+			});
+		} catch (error) {
+			console.error('[RAG KB Delete] Error:', error);
+		}
+	}
+
+	private async _callRAGKBIndex(params: any): Promise<any> {
+		const { knowledgeBaseId, workspacePath, filePatterns, excludePatterns, backendEndpoint, miraiToken } = params;
+
+		try {
+			const response = await fetch(`${backendEndpoint}/api/v1/knowledge-base`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'Authorization': `Bearer ${miraiToken}`
+				},
+				body: JSON.stringify({
+					action: 'index-workspace',
+					knowledgeBaseId,
+					workspacePath,
+					filePatterns,
+					excludePatterns
+				})
+			});
+
+			if (!response.ok) {
+				throw new Error(`Failed to index: ${response.statusText}`);
+			}
+
+			return await response.json();
+		} catch (error) {
+			console.error('[RAG KB Index] Error:', error);
+			return { filesIndexed: 0 };
+		}
+	}
 
 
 

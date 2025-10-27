@@ -15,6 +15,7 @@ import { ITerminalService, ITerminalInstance, ICreateTerminalOptions } from '../
 import { MAX_TERMINAL_BG_COMMAND_TIME, MAX_TERMINAL_CHARS, MAX_TERMINAL_INACTIVE_TIME } from '../common/prompt/prompts.js';
 import { TerminalResolveReason } from '../common/toolsServiceTypes.js';
 import { timeout } from '../../../../base/common/async.js';
+import { env } from '../../../../base/common/process.js';
 
 
 
@@ -125,7 +126,42 @@ export class TerminalToolService extends Disposable implements ITerminalToolServ
 	private async _createTerminal(props: { cwd: string | null, config: ICreateTerminalOptions['config'], hidden?: boolean }) {
 		const { cwd: override_cwd, config, hidden } = props;
 
-		const cwd: URI | string | undefined = (override_cwd ?? undefined) ?? this.workspaceContextService.getWorkspace().folders[0]?.uri;
+		// Determine cwd: use override if provided, else first workspace folder, else user's home directory
+		const workspaceCwd = this.workspaceContextService.getWorkspace().folders[0]?.uri;
+		const homeDirPath = env['HOME'] || env['USERPROFILE'];
+		const homeDirUri = homeDirPath ? URI.file(homeDirPath) : undefined;
+
+		// Resolve the cwd
+		let cwd: URI | string | undefined;
+		if (override_cwd !== null) {
+			// Normalize the path first - remove trailing slashes and handle "." and "./"
+			let normalizedPath = override_cwd.trim();
+			// Handle "." and "./" which both mean "current directory"
+			if (normalizedPath === '.' || normalizedPath === './') {
+				// Use workspace directory directly
+				cwd = workspaceCwd ?? homeDirUri;
+			} else {
+				// Remove trailing slashes for consistency
+				normalizedPath = normalizedPath.replace(/[\/\\]+$/, '');
+
+				// Check if it's an absolute path
+				const isAbsolutePath = normalizedPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(normalizedPath) || normalizedPath.startsWith('\\\\');
+				if (isAbsolutePath) {
+					cwd = URI.file(normalizedPath);
+				} else {
+					// Relative path - resolve relative to workspace directory
+					if (workspaceCwd) {
+						cwd = URI.joinPath(workspaceCwd, normalizedPath);
+					} else {
+						// No workspace, resolve relative to home directory
+						cwd = homeDirUri ? URI.joinPath(homeDirUri, normalizedPath) : URI.file(normalizedPath);
+					}
+				}
+			}
+		} else {
+			// No override, use workspace directory or home directory
+			cwd = workspaceCwd ?? homeDirUri;
+		}
 
 		const options: ICreateTerminalOptions = {
 			cwd,

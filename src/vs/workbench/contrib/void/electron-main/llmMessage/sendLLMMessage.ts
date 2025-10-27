@@ -25,7 +25,10 @@ export const sendLLMMessage = async ({
 	chatMode,
 	separateSystemMessage,
 	mcpTools,
+	toolSelectionMetadata,
 	miraiToken,
+	knowledgeBaseId,
+	workspaceContext,
 }: SendLLMMessageParams,
 
 	metricsService: IMetricsService
@@ -34,28 +37,16 @@ export const sendLLMMessage = async ({
 
 	const { providerName, modelName } = modelSelection
 
-
-	// Collect token usage data to pass to renderer process
-	let collectedTokenUsage: any = null;
-
-	const reportTokenUsage = async (usage: any, requestType: 'chat' | 'completion' | 'fim') => {
-		// Store the token usage data to pass to renderer process
-		collectedTokenUsage = {
-			providerId: providerName,
-			modelId: modelName,
-			promptTokens: usage.prompt_tokens || usage.input_tokens,
-			completionTokens: usage.completion_tokens || usage.output_tokens,
-			totalTokens: usage.total_tokens ||
-				((usage.input_tokens || 0) + (usage.output_tokens || 0)) ||
-				((usage.prompt_tokens || 0) + (usage.completion_tokens || 0)),
-			timestamp: Date.now(),
-			requestType,
-			rawUsage: usage, // Keep original usage data for debugging
-			metaData: {
-				loggingName,
-				...loggingExtras
-			}
-		};
+	// Log tool selection metadata if available
+	if (toolSelectionMetadata) {
+		console.log(`🔧 [Main Process] Tool selection metadata:`, {
+			confidence: toolSelectionMetadata.confidence,
+			reason: toolSelectionMetadata.selectionReason,
+			totalTools: toolSelectionMetadata.totalAvailableTools,
+			selectedTools: toolSelectionMetadata.selectedToolsCount,
+			provider: providerName,
+			model: modelName
+		});
 	}
 
 	// only captures number of messages and message "shape", no actual code, instructions, prompts, etc
@@ -95,19 +86,7 @@ export const sendLLMMessage = async ({
 		const { fullText, fullReasoning, toolCall } = params
 		if (_didAbort) return
 		captureLLMEvent(`${loggingName} - Received Full Message`, { messageLength: fullText.length, reasoningLength: fullReasoning?.length, duration: new Date().getMilliseconds() - submit_time.getMilliseconds(), toolCallName: toolCall?.name })
-
-		// Include token usage data for renderer process reporting
-		const finalParams = {
-			...params,
-			tokenUsage: collectedTokenUsage
-		};
-
-		console.log('🔄 Sending onFinalMessage with token usage data:', {
-			hasTokenUsage: !!collectedTokenUsage,
-			tokenUsage: collectedTokenUsage
-		});
-
-		onFinalMessage_(finalParams)
+		onFinalMessage_(params)
 	}
 
 	const onError: OnError = ({ message: errorMessage, fullError }) => {
@@ -148,12 +127,12 @@ export const sendLLMMessage = async ({
 		}
 		const { sendFIM, sendChat } = implementation
 		if (messagesType === 'chatMessages') {
-			await sendChat({ messages: messages_, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, overridesOfModel, modelName, _setAborter, providerName, separateSystemMessage, chatMode, mcpTools, reportTokenUsage, miraiToken })
+			await sendChat({ messages: messages_, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, overridesOfModel, modelName, _setAborter, providerName, separateSystemMessage, chatMode, mcpTools, miraiToken, knowledgeBaseId, workspaceContext })
 			return
 		}
 		if (messagesType === 'FIMMessage') {
 			if (sendFIM) {
-				await sendFIM({ messages: messages_, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, overridesOfModel, modelName, _setAborter, providerName, separateSystemMessage, reportTokenUsage, miraiToken })
+				await sendFIM({ messages: messages_, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, overridesOfModel, modelName, _setAborter, providerName, separateSystemMessage, miraiToken })
 				return
 			}
 			onError({ message: `Error running Autocomplete with ${providerName} - ${modelName}.`, fullError: null })

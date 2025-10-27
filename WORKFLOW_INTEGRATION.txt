@@ -1,0 +1,37 @@
+# Workflow Backend Integration Guide
+
+## Quick Start
+
+### 1. Update Endpoint URLs
+
+In your VSCode codebase at /Users/srinivaskattimani/Desktop/void:
+
+File: src/vs/workbench/contrib/void/browser/workflowStreamService.ts
+Line 54: Change 'http://localhost:3002' to 'http://localhost:5173'
+
+File: src/vs/workbench/contrib/void/browser/workflowTreeView.ts  
+Line 85: Change 'http://localhost:3002' to 'http://localhost:5173'
+
+### 2. Your Backend Endpoints (Already Working!)
+
+✅ GET /api/v1/workflow/:id/stream - SSE streaming (workflowStreamService already uses this)
+✅ GET /api/v1/workflow/:id/dag - Workflow structure (workflowTreeView already calls this)
+
+### 3. New Endpoints to Add
+
+Add these to VSCode:
+
+POST /api/v1/workflow/:id/node/:nodeId with body:
+  - { "operation": "resume" } - Resume paused workflow
+  - { "operation": "retry", "stepId": "optional" } - Retry failed steps
+  - { "operation": "update_inputs", "inputs": {...} } - Update parameters
+
+### 4. Test It
+
+# Start backend
+cd /Users/srinivaskattimani/Desktop/mirai && npm run dev
+
+# Test from command line
+curl http://localhost:5173/api/v1/health
+
+# Then load workflow in VSCode tree view!

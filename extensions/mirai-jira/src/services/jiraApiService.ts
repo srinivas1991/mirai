@@ -359,7 +359,7 @@ export class JiraApiService {
 
 		try {
 			// Get starred projects using the search endpoint with the starred filter
-			const response: AxiosResponse<{ values: JiraProject[] }> = await this.client.get('/project/search?action=browse&expand=description,lead,projectKeys&status=live,archived&properties=starred');
+			const response: AxiosResponse<{ values: JiraProject[] }> = await this.client.get('/project/search?action=browse&expand=description,lead,projectKeys&status=live,archived&favorite=true');
 			const projects = response.data.values || [];
 
 			// Alternative approach if the above doesn't work - get user property
@@ -457,42 +457,79 @@ export class JiraApiService {
 		}
 	}
 
+	public async getProjectsFromUserIssues(): Promise<JiraProject[]> {
+		if (!this.client) {
+			throw new Error('Jira API not configured');
+		}
+
+		try {
+			console.log('[Jira Debug] Fetching projects from user\'s assigned issues...');
+
+			// Get issues assigned to current user (including to-do, in-progress, done)
+			const userIssuesJQL = 'assignee = currentUser() ORDER BY updated DESC';
+			const issuesResponse = await this.getIssues(userIssuesJQL, 200); // Get more issues to ensure we capture all projects
+
+			console.log(`[Jira Debug] Found ${issuesResponse.issues.length} issues assigned to current user`);
+
+			// Extract unique project keys from user's issues
+			const projectKeys = new Set<string>();
+			issuesResponse.issues.forEach(issue => {
+				if (issue.fields.project?.key) {
+					projectKeys.add(issue.fields.project.key);
+				}
+			});
+
+			console.log(`[Jira Debug] Found ${projectKeys.size} unique projects with user issues:`, Array.from(projectKeys));
+
+			// Get full project details for these project keys
+			const allProjects = await this.getProjects();
+			const userProjects = allProjects.filter(project => projectKeys.has(project.key));
+
+			console.log(`[Jira Debug] Returning ${userProjects.length} projects that have issues assigned to user`);
+			return userProjects;
+
+		} catch (error) {
+			console.error('[Jira Debug] Failed to fetch projects from user issues:', error);
+			return [];
+		}
+	}
+
 	public async getSprintsByProject(maxResults: number = 10): Promise<Map<string, JiraSprint[]>> {
 		if (!this.client) {
 			throw new Error('Jira API not configured');
 		}
 
-		console.log('[Jira Debug] Starting getSprintsByProject for starred projects...');
+		console.log('[Jira Debug] Starting getSprintsByProject for projects with user issues...');
 
 		try {
-			// Get starred projects directly
-			console.log('[Jira Debug] Fetching starred projects...');
+			// Get projects that have issues assigned to the current user
+			console.log('[Jira Debug] Fetching projects from user\'s assigned issues...');
 
-			const starredProjects = await this.getStarredProjects();
-			console.log(`[Jira Debug] Found ${starredProjects.length} starred projects`);
+			const userProjects = await this.getProjectsFromUserIssues();
+			console.log(`[Jira Debug] Found ${userProjects.length} projects with user issues`);
 
-			if (starredProjects.length === 0) {
-				console.log('[Jira Debug] No starred projects found');
+			if (userProjects.length === 0) {
+				console.log('[Jira Debug] No projects with user issues found');
 				return new Map();
 			}
 
-			// Log starred project names
-			starredProjects.forEach(project => {
-				console.log(`[Jira Debug] Starred project: ${project.key} - ${project.name}`);
+			// Log user project names
+			userProjects.forEach(project => {
+				console.log(`[Jira Debug] User project: ${project.key} - ${project.name}`);
 			});
 
 			const sprintsByProject = new Map<string, JiraSprint[]>();
 
-			// For each starred project, get recent sprints using JQL
-			for (const project of starredProjects) {
+			// For each user project, get recent sprints using JQL
+			for (const project of userProjects) {
 				try {
-					console.log(`[Jira Debug] Fetching recent issues for starred project ${project.key} to extract sprints...`);
+					console.log(`[Jira Debug] Fetching recent issues for user project ${project.key} to extract sprints...`);
 
 					// Get recent issues from this project to extract sprint information
 					const recentIssuesJQL = `project = "${project.key}" AND sprint is not EMPTY ORDER BY updated DESC`;
 					const issuesResponse = await this.getIssues(recentIssuesJQL, 100);
 
-					console.log(`[Jira Debug] Found ${issuesResponse.issues.length} issues with sprints in starred project ${project.key}`);
+					console.log(`[Jira Debug] Found ${issuesResponse.issues.length} issues with sprints in user project ${project.key}`);
 
 					// Extract unique sprints from issues
 					const sprintMap = new Map<number, JiraSprint>();
@@ -506,27 +543,71 @@ export class JiraApiService {
 						}
 					}
 
-					// Convert to array and sort by ID (most recent first)
+					// Convert to array and sort by ID (most recent first), limit to 5 most recent
 					const projectSprints = Array.from(sprintMap.values())
 						.sort((a, b) => b.id - a.id)
-						.slice(0, maxResults);
+						.slice(0, Math.min(maxResults, 5));
 
 					sprintsByProject.set(project.key, projectSprints);
-					console.log(`[Jira Debug] Starred project ${project.key} has ${projectSprints.length} recent sprints`);
+					console.log(`[Jira Debug] User project ${project.key} has ${projectSprints.length} recent sprints`);
 
 				} catch (projectError) {
-					console.log(`[Jira Debug] Failed to get sprints for starred project ${project.key}:`, projectError);
+					console.log(`[Jira Debug] Failed to get sprints for user project ${project.key}:`, projectError);
 					sprintsByProject.set(project.key, []);
 				}
 			}
 
-			console.log(`[Jira Debug] Successfully fetched sprints for ${sprintsByProject.size} starred projects`);
+			console.log(`[Jira Debug] Successfully fetched sprints for ${sprintsByProject.size} user projects`);
 			return sprintsByProject;
 
 		} catch (error: any) {
-			console.error('[Jira Debug] Failed to fetch sprints by starred projects:', error?.response?.status, error?.message, error);
+			console.error('[Jira Debug] Failed to fetch sprints by user projects:', error?.response?.status, error?.message, error);
 			// Don't throw error - just return empty map
 			return new Map();
+		}
+	}
+
+	public async getSprintIssuesWithHierarchy(sprintId: string): Promise<JiraIssue[]> {
+		if (!this.client) {
+			throw new Error('Jira API not configured');
+		}
+
+		try {
+			console.log(`[Jira Debug] Fetching all issues for sprint ${sprintId}...`);
+
+			// Build JQL query to fetch ALL issues in the specific sprint
+			let sprintJQL: string;
+
+			if (sprintId === 'no-sprint') {
+				// For issues without sprint
+				sprintJQL = `sprint is EMPTY ORDER BY issuetype ASC, created DESC`;
+			} else {
+				// Query for issues in the specific sprint - try multiple sprint field variations
+				const sprintQueries = [
+					`sprint = ${sprintId}`,
+					`"Sprint" = ${sprintId}`,
+					`cf[10020] = ${sprintId}`, // Common sprint custom field
+					`cf[10010] = ${sprintId}`, // Alternative sprint custom field
+					`cf[10016] = ${sprintId}`  // Another sprint custom field
+				];
+
+				// Use OR to catch different sprint field configurations
+				sprintJQL = `(${sprintQueries.join(' OR ')}) ORDER BY issuetype ASC, created DESC`;
+			}
+
+			console.log(`[Jira Debug] Sprint JQL: ${sprintJQL}`);
+
+			// Fetch all issues in the sprint
+			const issuesResponse = await this.getIssues(sprintJQL, 200); // Increase limit for comprehensive sprint view
+			const sprintIssues = issuesResponse.issues;
+
+			console.log(`[Jira Debug] Found ${sprintIssues.length} total issues in sprint ${sprintId}`);
+
+			return sprintIssues;
+
+		} catch (error) {
+			console.error(`[Jira Debug] Failed to fetch issues for sprint ${sprintId}:`, error);
+			return [];
 		}
 	}
 

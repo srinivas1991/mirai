@@ -1,22 +1,5 @@
 {
-	"folders": [
-		{
-			"name": "Void Editor",
-			"path": "."
-		},
-		{
-			"name": "Mirai Auth Extension",
-			"path": "./extensions/mirai-auth"
-		},
-		{
-			"name": "Mirai Figma Extension",
-			"path": "./extensions/mirai-figma"
-		},
-		{
-			"name": "Mirai Jira Extension",
-			"path": "./extensions/mirai-jira"
-		}
-	],
+	"folders": [],
 	"launch": {
 		"version": "0.2.0",
 		"configurations": [
@@ -100,7 +83,17 @@
 	"settings": {
 		"mirai-auth.serverUrl": "http://localhost:5173",
 		"mirai-figma.serverUrl": "http://localhost:5173",
-		"mirai-jira.serverUrl": "http://localhost:5173"
+		"mirai-jira.serverUrl": "http://localhost:5173",
+		"mcp": {
+			"servers": {
+				"atlassian-mcp-server": {
+					"type": "sse",
+					"url": "https://mcp.atlassian.com/v1/sse",
+					"headers": {}
+				}
+			},
+			"inputs": []
+		}
 	}
 }
 

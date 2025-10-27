@@ -15,18 +15,25 @@ fi
 
 function code() {
 	cd "$ROOT"
+	echo "📁 [code.sh] Working directory: $ROOT"
 
 	if [[ "$OSTYPE" == "darwin"* ]]; then
 		NAME=`node -p "require('./product.json').nameLong"`
 		CODE="./.build/electron/$NAME.app/Contents/MacOS/Electron"
+		echo "🍎 [code.sh] macOS detected, using: $CODE"
 	else
 		NAME=`node -p "require('./product.json').applicationName"`
 		CODE=".build/electron/$NAME"
+		echo "🐧 [code.sh] Linux detected, using: $CODE"
 	fi
 
 	# Get electron, compile, built-in extensions
 	if [[ -z "${VSCODE_SKIP_PRELAUNCH}" ]]; then
+		echo "🔧 [code.sh] Running preLaunch.js..."
+		echo "📋 [code.sh] Product.json builtInExtensions:"
+		node -p "require('./product.json').builtInExtensions"
 		node build/lib/preLaunch.js
+		echo "✅ [code.sh] preLaunch.js completed"
 	fi
 
 	# Manage built-in extensions
@@ -49,6 +56,7 @@ function code() {
 	fi
 
 	# Launch Code with keychain disabled by default
+	echo "🚀 [code.sh] Launching $CODE with args: $DISABLE_TEST_EXTENSION --use-inmemory-secretstorage --password-store=basic $@"
 	exec "$CODE" . $DISABLE_TEST_EXTENSION --use-inmemory-secretstorage --password-store=basic "$@"
 }
 

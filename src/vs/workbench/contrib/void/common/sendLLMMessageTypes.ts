@@ -75,6 +75,21 @@ export type LLMFIMMessage = {
 	prefix: string;
 	suffix: string;
 	stopTokens: string[];
+	// RAG Enhancement
+	useRAG?: boolean;
+	knowledgeBaseId?: string;
+	retrievalK?: number;
+	ragStrategy?: 'smart' | 'semantic' | 'keyword' | 'hybrid';
+	// Context Information
+	fileName?: string;
+	language?: string;
+	workspacePath?: string;
+	cursorPosition?: number;
+	// Advanced Options
+	contextWindow?: number;
+	includeFileContext?: boolean;
+	includeProjectContext?: boolean;
+	contextSources?: ('semantic_similarity' | 'function_examples' | 'file_type_patterns')[];
 }
 
 
@@ -97,6 +112,17 @@ export type OnError = (p: { message: string; fullError: Error | null }) => void
 export type OnAbort = () => void
 export type AbortRef = { current: (() => void) | null }
 
+// Workspace context that can be passed separately to backend
+export type WorkspaceContext = {
+	workspaceName?: string;
+	workspaceFolders: string[];
+	openedURIs: string[];
+	activeURI?: string;
+	directoryStr: string;
+	persistentTerminalIDs: string[];
+	userHomeDir?: string;
+}
+
 
 // service types
 type SendLLMType = {
@@ -104,11 +130,13 @@ type SendLLMType = {
 	messages: LLMChatMessage[]; // the type of raw chat messages that we send to Anthropic, OAI, etc
 	separateSystemMessage: string | undefined;
 	chatMode: ChatMode | null;
+	workspaceContext?: WorkspaceContext | null | undefined; // 📁 Workspace context for backend proxy
 } | {
 	messagesType: 'FIMMessage';
 	messages: LLMFIMMessage;
 	separateSystemMessage?: undefined;
 	chatMode?: undefined;
+	workspaceContext?: undefined;
 }
 export type ServiceSendLLMMessageParams = {
 	onText: OnText;
@@ -119,6 +147,7 @@ export type ServiceSendLLMMessageParams = {
 	modelSelectionOptions: ModelSelectionOptions | undefined;
 	overridesOfModel: OverridesOfModel | undefined;
 	onAbort: OnAbort;
+	knowledgeBaseId?: string | null; // 📚 Knowledge base ID for RAG context
 } & SendLLMType;
 
 // params to the true sendLLMMessage function
@@ -135,7 +164,15 @@ export type SendLLMMessageParams = {
 
 	settingsOfProvider: SettingsOfProvider;
 	mcpTools: InternalToolInfo[] | undefined;
+	toolSelectionMetadata?: { // Tool selection metadata for logging/telemetry
+		confidence: number;
+		selectionReason: string;
+		totalAvailableTools: number;
+		selectedToolsCount: number;
+	} | null;
 	miraiToken: string | null; // 🔐 Mirai Auth access token for backend proxy requests
+	knowledgeBaseId?: string | null; // 📚 Knowledge base ID for RAG context
+	workspaceContext?: WorkspaceContext | null; // 📁 Workspace context passed separately to backend
 } & SendLLMType
 
 

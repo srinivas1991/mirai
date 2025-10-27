@@ -43,6 +43,12 @@ export class NativePolicyService extends AbstractPolicyService implements IPolic
 	private _onDidPolicyChange(update: PolicyUpdate<IStringDictionary<PolicyDefinition>>): void {
 		this.logService.trace(`NativePolicyService#_onDidPolicyChange - Updated policy values: ${JSON.stringify(update)}`);
 
+		// Guard against null/undefined update
+		if (!update) {
+			this.logService.warn('NativePolicyService#_onDidPolicyChange - Received null or undefined update');
+			return;
+		}
+
 		for (const key in update) {
 			const value = update[key] as any;
 

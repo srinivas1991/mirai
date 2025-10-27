@@ -48,6 +48,12 @@ import { IVoidSettingsService } from '../common/voidSettingsService.js';
 import { approvalTypeOfBuiltinToolName, BuiltinToolCallParams, ToolCallParams, ToolName, ToolResult } from '../common/toolsServiceTypes.js';
 import { IToolsService } from './toolsService.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { IRAGKnowledgeBaseService } from './ragKnowledgeBaseService.js';
+import { IAiIndexService } from '../../../services/aiIndex/common/aiIndexService.js';
+import { IAiEngineService } from '../../../services/aiEngine/common/aiEngineService.js';
+import { IEditorService } from '../../../services/editor/common/editorService.js';
+import { ITextModel } from '../../../../editor/common/model.js';
+import { Chunk } from '../../../services/aiIndex/common/aiIndexTypes.js';
 import { ILanguageFeaturesService } from '../../../../editor/common/services/languageFeatures.js';
 import { ChatMessage, CheckpointEntry, CodespanLocationLink, StagingSelectionItem, ToolMessage } from '../common/chatThreadServiceTypes.js';
 import { Position } from '../../../../editor/common/core/position.js';
@@ -142,6 +148,7 @@ type WhenMounted = {
 
 export type ThreadType = {
 	id: string; // store the id here too
+	sessionId: string; // session ID for AI routing (same as id, used by backend)
 	createdAt: string; // ISO string
 	lastModified: string; // ISO string
 
@@ -236,8 +243,11 @@ export type ThreadStreamState = {
 
 const newThreadObject = () => {
 	const now = new Date().toISOString()
+	const id = generateUuid()
+	console.log(`🆕 [CHAT THREAD] Creating new thread with sessionId: ${id}`)
 	return {
-		id: generateUuid(),
+		id: id,
+		sessionId: id, // Use same ID for session tracking
 		createdAt: now,
 		lastModified: now,
 		messages: [],
@@ -272,6 +282,7 @@ export interface IChatThreadService {
 	// thread selector
 	deleteThread(threadId: string): void;
 	duplicateThread(threadId: string): void;
+	clearAllThreads(): void;
 
 	// exposed getters/setters
 	// these all apply to current thread
@@ -356,6 +367,10 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		@IDirectoryStrService private readonly _directoryStringService: IDirectoryStrService,
 		@IFileService private readonly _fileService: IFileService,
 		@IMCPService private readonly _mcpService: IMCPService,
+		@IAiIndexService private readonly _aiIndexService: IAiIndexService,
+		@IAiEngineService private readonly _aiEngineService: IAiEngineService,
+		@IEditorService private readonly _editorService: IEditorService,
+		@IRAGKnowledgeBaseService private readonly _ragKnowledgeBaseService: IRAGKnowledgeBaseService,
 	) {
 		super()
 		this.state = { allThreads: {}, currentThreadId: null as unknown as string } // default state
@@ -387,6 +402,71 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		// 	disposablesOfModelId[e.id].forEach(d => d.dispose())
 		// }))
 
+	}
+
+	/**
+	 * Get contextual chunks from the current editor selection and codebase
+	 */
+	private async _getContextualChunks(): Promise<Chunk[]> {
+		try {
+			const activeEditor = this._editorService.activeTextEditorControl;
+			if (!activeEditor || !('getModel' in activeEditor)) {
+				return [];
+			}
+
+			const model = activeEditor.getModel() as ITextModel;
+			if (!model) {
+				return [];
+			}
+
+			const uri = model.uri;
+			const selection = activeEditor.getSelection();
+
+			let contextQuery = '';
+			let selectionContext: Chunk[] = [];
+
+			if (selection && !selection.isEmpty()) {
+				// Use selected text as context
+				const selectedText = model.getValueInRange(selection);
+				contextQuery = selectedText.substring(0, 500); // Limit query length
+
+				// Create a chunk from selection
+				selectionContext = [{
+					id: `selection-${uri.toString()}-${selection.startLineNumber}-${selection.endLineNumber}`,
+					content: selectedText,
+					filepath: uri.fsPath,
+					startLine: selection.startLineNumber - 1, // Convert to 0-based
+					endLine: selection.endLineNumber - 1,
+					index: 0,
+					digest: '',
+					uri: uri
+				}];
+			} else {
+				// Use current file path for context search
+				const fileName = uri.path.split('/').pop() || '';
+				contextQuery = fileName;
+			}
+
+			// Search for relevant context chunks
+			let searchResults: Chunk[] = [];
+			if (contextQuery) {
+				try {
+					const maxChunks = 8; // Default max chunks
+					searchResults = await this._aiIndexService.search(contextQuery, maxChunks);
+				} catch (error) {
+					console.warn('[ChatThreadService] Failed to search for context chunks:', error);
+				}
+			}
+
+			// Combine selection context with search results
+			const allChunks = [...selectionContext, ...searchResults];
+			console.log(`🔍 [ChatThreadService] Retrieved ${allChunks.length} contextual chunks`);
+			return allChunks;
+
+		} catch (error) {
+			console.error('[ChatThreadService] Failed to get contextual chunks:', error);
+			return [];
+		}
 	}
 
 	async focusCurrentChat() {
@@ -640,6 +720,61 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	// private readonly _currentlyRunningToolInterruptor: { [threadId: string]: (() => void) | undefined } = {}
 
 
+	// Validate that a tool call has all required parameters to prevent streaming validation errors
+	private _validateToolCallCompleteness(toolCall: RawToolCallObj): boolean {
+		const { name: toolName, rawParams } = toolCall
+
+		// For built-in tools, check that required parameters are present and not undefined
+		if (isABuiltinToolName(toolName)) {
+			switch (toolName) {
+				case 'create_file_or_folder':
+				case 'delete_file_or_folder':
+				case 'read_file':
+				case 'ls_dir':
+				case 'get_dir_tree':
+				case 'read_lint_errors':
+					// These tools require a 'uri' parameter
+					return rawParams.uri !== undefined && rawParams.uri !== null && typeof rawParams.uri === 'string'
+
+				case 'rewrite_file':
+					// Requires both 'uri' and 'new_content'
+					return rawParams.uri !== undefined && rawParams.uri !== null && typeof rawParams.uri === 'string' &&
+						rawParams.new_content !== undefined && rawParams.new_content !== null
+
+				case 'edit_file':
+					// Requires both 'uri' and 'search_replace_blocks'
+					return rawParams.uri !== undefined && rawParams.uri !== null && typeof rawParams.uri === 'string' &&
+						rawParams.search_replace_blocks !== undefined && rawParams.search_replace_blocks !== null
+
+				case 'run_command':
+					// Requires 'command' parameter
+					return rawParams.command !== undefined && rawParams.command !== null && typeof rawParams.command === 'string'
+
+				case 'run_persistent_command':
+					// Requires 'command' and 'persistent_terminal_id'
+					return rawParams.command !== undefined && rawParams.command !== null && typeof rawParams.command === 'string' &&
+						rawParams.persistent_terminal_id !== undefined && rawParams.persistent_terminal_id !== null
+
+				case 'search_for_files':
+				case 'search_pathnames_only':
+					// Requires 'query' parameter
+					return rawParams.query !== undefined && rawParams.query !== null && typeof rawParams.query === 'string'
+
+				case 'search_in_file':
+					// Requires both 'uri' and 'query'
+					return rawParams.uri !== undefined && rawParams.uri !== null && typeof rawParams.uri === 'string' &&
+						rawParams.query !== undefined && rawParams.query !== null && typeof rawParams.query === 'string'
+
+				default:
+					// For other built-in tools, assume they're complete if we reach here
+					return true
+			}
+		}
+
+		// For MCP tools, we can't easily validate completeness, so assume they're complete
+		return true
+	}
+
 	// returns true when the tool call is waiting for user approval
 	private _runToolCall = async (
 		threadId: string,
@@ -841,7 +976,20 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				let resMessageIsDonePromise: (res: ResTypes) => void // resolves when user approves this tool use (or if tool doesn't require approval)
 				const messageIsDonePromise = new Promise<ResTypes>((res, rej) => { resMessageIsDonePromise = res })
 
-				const llmCancelToken = this._llmMessageService.sendLLMMessage({
+				// 📁 Collect workspace context to pass separately to backend
+				const workspaceContext = await this._convertToLLMMessagesService.getWorkspaceContext({ chatMode });
+
+				// 📚 Get knowledge base ID for current workspace
+				let knowledgeBaseId: string | null = null;
+				const workspaceFolders = this._workspaceContextService.getWorkspace().folders;
+				if (workspaceFolders.length > 0) {
+					knowledgeBaseId = await this._ragKnowledgeBaseService.getKnowledgeBaseForWorkspace(workspaceFolders[0].uri);
+					if (knowledgeBaseId) {
+						console.log(`📚 [Chat] Using knowledge base: ${knowledgeBaseId}`);
+					}
+				}
+
+				const llmCancelToken = await this._llmMessageService.sendLLMMessage({
 					messagesType: 'chatMessages',
 					chatMode,
 					messages: messages,
@@ -850,6 +998,8 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 					overridesOfModel,
 					logging: { loggingName: `Chat - ${chatMode}`, loggingExtras: { threadId, nMessagesSent, chatMode } },
 					separateSystemMessage: separateSystemMessage,
+					workspaceContext: workspaceContext, // 📁 Pass workspace context to backend
+					knowledgeBaseId: knowledgeBaseId, // 📚 Pass knowledge base ID for RAG
 					onText: ({ fullText, fullReasoning, toolCall }) => {
 						this._setStreamState(threadId, { isRunning: 'LLM', llmInfo: { displayContentSoFar: fullText, reasoningSoFar: fullReasoning, toolCallSoFar: toolCall ?? null }, interrupt: Promise.resolve(() => { if (llmCancelToken) this._llmMessageService.abort(llmCancelToken) }) })
 					},
@@ -922,6 +1072,16 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 
 				// call tool if there is one
 				if (toolCall) {
+					// Validate that tool call has complete parameters before attempting to run
+					// This prevents validation errors from incomplete streaming data
+					const hasRequiredParams = this._validateToolCallCompleteness(toolCall)
+					if (!hasRequiredParams) {
+						console.warn(`[STREAMING] Skipping tool call for ${toolCall.name} due to incomplete parameters:`, toolCall.rawParams)
+						// Continue the loop to retry, the LLM might send another message with complete params
+						shouldSendAnotherMessage = true
+						continue
+					}
+
 					const mcpTools = this._mcpService.getMCPTools()
 					const mcpTool = mcpTools?.find(t => t.name === toolCall.name)
 
@@ -1289,7 +1449,28 @@ We only need to do it for files that were edited since `from`, ie files between 
 		const instructions = userMessage
 		const currSelns: StagingSelectionItem[] = _chatSelections ?? thread.state.stagingSelections
 
-		const userMessageContent = await chat_userMessageContent(instructions, currSelns, { directoryStrService: this._directoryStringService, fileService: this._fileService }) // user message + names of files (NOT content)
+		// 🧠 NEW: Get contextual chunks from AI services
+		console.log('🔍 [ChatThreadService] Getting contextual chunks for user message...');
+		const contextChunks = await this._getContextualChunks();
+
+		// Build contextual prompt if we have chunks
+		let enhancedInstructions = instructions;
+		if (contextChunks.length > 0) {
+			try {
+				console.log('🎯 [ChatThreadService] Building contextual prompt with', contextChunks.length, 'chunks');
+				enhancedInstructions = await this._aiEngineService.buildContextualPrompt(
+					instructions,
+					contextChunks,
+					thread.messages.slice(-10) // Last 10 messages for context
+				);
+				console.log('✅ [ChatThreadService] Enhanced prompt built, length:', enhancedInstructions.length);
+			} catch (error) {
+				console.warn('[ChatThreadService] Failed to build contextual prompt, using original:', error);
+				enhancedInstructions = instructions;
+			}
+		}
+
+		const userMessageContent = await chat_userMessageContent(enhancedInstructions, currSelns, { directoryStrService: this._directoryStringService, fileService: this._fileService }) // user message + names of files (NOT content)
 		const userHistoryElt: ChatMessage = { role: 'user', content: userMessageContent, displayContent: instructions, selections: currSelns, state: defaultMessageState }
 		this._addMessageToThread(threadId, userHistoryElt)
 
@@ -1697,6 +1878,18 @@ We only need to do it for files that were edited since `from`, ie files between 
 		// store the updated threads
 		this._storeAllThreads(newThreads);
 		this._setState({ ...this.state, allThreads: newThreads })
+	}
+
+	clearAllThreads(): void {
+		// Create a new thread
+		const newThread = newThreadObject()
+
+		// Store empty threads with just the new thread
+		const newThreads = {
+			[newThread.id]: newThread
+		}
+		this._storeAllThreads(newThreads)
+		this._setState({ allThreads: newThreads, currentThreadId: newThread.id })
 	}
 
 	duplicateThread(threadId: string) {

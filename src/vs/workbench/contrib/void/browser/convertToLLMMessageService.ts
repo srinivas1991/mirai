@@ -8,7 +8,7 @@ import { IEditorService } from '../../../services/editor/common/editorService.js
 import { ChatMessage } from '../common/chatThreadServiceTypes.js';
 import { getIsReasoningEnabledState, getReservedOutputTokenSpace, getModelCapabilities } from '../common/modelCapabilities.js';
 import { reParsedToolXMLString, chat_systemMessage } from '../common/prompt/prompts.js';
-import { AnthropicLLMChatMessage, AnthropicReasoning, GeminiLLMChatMessage, LLMChatMessage, LLMFIMMessage, OpenAILLMChatMessage, RawToolParamsObj } from '../common/sendLLMMessageTypes.js';
+import { AnthropicLLMChatMessage, AnthropicReasoning, GeminiLLMChatMessage, LLMChatMessage, LLMFIMMessage, OpenAILLMChatMessage, RawToolParamsObj, WorkspaceContext } from '../common/sendLLMMessageTypes.js';
 import { IVoidSettingsService } from '../common/voidSettingsService.js';
 import { ChatMode, FeatureName, ModelSelection, ProviderName } from '../common/voidSettingsTypes.js';
 import { IDirectoryStrService } from '../common/directoryStrService.js';
@@ -18,6 +18,7 @@ import { URI } from '../../../../base/common/uri.js';
 import { EndOfLinePreference } from '../../../../editor/common/model.js';
 import { ToolName } from '../common/toolsServiceTypes.js';
 import { IMCPService } from '../common/mcpService.js';
+import { env } from '../../../../base/common/process.js';
 
 export const EMPTY_MESSAGE = '(empty message)'
 
@@ -524,6 +525,7 @@ export interface IConvertToLLMMessageService {
 	prepareLLMSimpleMessages: (opts: { simpleMessages: SimpleLLMMessage[], systemMessage: string, modelSelection: ModelSelection | null, featureName: FeatureName }) => { messages: LLMChatMessage[], separateSystemMessage: string | undefined }
 	prepareLLMChatMessages: (opts: { chatMessages: ChatMessage[], chatMode: ChatMode, modelSelection: ModelSelection | null }) => Promise<{ messages: LLMChatMessage[], separateSystemMessage: string | undefined }>
 	prepareFIMMessage(opts: { messages: LLMFIMMessage, }): Promise<{ prefix: string, suffix: string, stopTokens: string[] }>
+	getWorkspaceContext(opts: { chatMode: ChatMode }): Promise<WorkspaceContext | null>
 }
 
 export const IConvertToLLMMessageService = createDecorator<IConvertToLLMMessageService>('ConvertToLLMMessageService');
@@ -574,10 +576,26 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 		return ans.join('\n\n')
 	}
 
+	// Extract workspace context that can be passed separately to backend
+	async getWorkspaceContext({ chatMode }: { chatMode: ChatMode }): Promise<WorkspaceContext | null> {
+		const workspace = this.workspaceContextService.getWorkspace();
+		const workspaceFolders = workspace.folders.map(f => f.uri.fsPath);
 
-	// system message
-	private _generateChatMessagesSystemMessage = async (chatMode: ChatMode, specialToolFormat: 'openai-style' | 'anthropic-style' | 'gemini-style' | undefined) => {
-		const workspaceFolders = this.workspaceContextService.getWorkspace().folders.map(f => f.uri.fsPath)
+		// Get proper workspace name
+		let workspaceName = 'Workspace';
+		if (workspace.configuration) {
+			// Extract workspace name from .code-workspace file
+			const configPath = workspace.configuration.fsPath;
+			const fileName = configPath.split('/').pop() || '';
+			if (fileName.endsWith('.code-workspace')) {
+				workspaceName = fileName.replace('.code-workspace', '');
+			} else {
+				workspaceName = fileName;
+			}
+		} else if (workspace.folders.length > 0) {
+			// Use first folder name if no workspace file
+			workspaceName = workspace.folders[0].name || workspace.folders[0].uri.fsPath.split('/').pop() || 'Workspace';
+		}
 
 		const openedURIs = this.modelService.getModels().filter(m => m.isAttachedToEditor()).map(m => m.uri.fsPath) || [];
 		const activeURI = this.editorService.activeEditor?.resource?.fsPath;
@@ -588,12 +606,47 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 				: `...Directories string cut off, ask user for more if necessary...`
 		})
 
-		const includeXMLToolDefinitions = !specialToolFormat
+		const persistentTerminalIDs = this.terminalToolService.listPersistentTerminalIds()
 
+		return {
+			workspaceName,
+			workspaceFolders,
+			openedURIs,
+			activeURI,
+			directoryStr,
+			persistentTerminalIDs,
+			userHomeDir: env['HOME'] || env['USERPROFILE'] || '~'
+		};
+	}
+
+
+	// system message
+	private _generateChatMessagesSystemMessage = async (chatMode: ChatMode, specialToolFormat: 'openai-style' | 'anthropic-style' | 'gemini-style' | undefined) => {
+		// Reuse workspace context collection
+		const workspaceCtx = await this.getWorkspaceContext({ chatMode });
+		if (!workspaceCtx) {
+			throw new Error('Failed to get workspace context');
+		}
+
+		const includeXMLToolDefinitions = !specialToolFormat
 		const mcpTools = this.mcpService.getMCPTools()
 
-		const persistentTerminalIDs = this.terminalToolService.listPersistentTerminalIds()
-		const systemMessage = chat_systemMessage({ workspaceFolders, openedURIs, directoryStr, activeURI, persistentTerminalIDs, chatMode, mcpTools, includeXMLToolDefinitions })
+		// Enable AI context optimization for normal mode, keep full directory for agent/gather modes
+		const useAIContext = chatMode === 'normal'
+
+		const systemMessage = chat_systemMessage({
+			workspaceName: workspaceCtx.workspaceName,
+			workspaceFolders: workspaceCtx.workspaceFolders,
+			openedURIs: workspaceCtx.openedURIs,
+			directoryStr: workspaceCtx.directoryStr,
+			activeURI: workspaceCtx.activeURI,
+			persistentTerminalIDs: workspaceCtx.persistentTerminalIDs,
+			chatMode,
+			mcpTools,
+			includeXMLToolDefinitions,
+			useAIContext,
+			userHomeDir: workspaceCtx.userHomeDir
+		})
 		return systemMessage
 	}
 
@@ -720,15 +773,39 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 			token !== '\n' && token !== '\r\n' && token !== '\r'
 		) || []
 
-		// Simple logging for debugging
-		console.log('🎯 [FIM] Clean message prepared:', {
+		// Enhanced logging for debugging with RAG context
+		console.log('🎯 [FIM] Enhanced message prepared:', {
 			prefixLength: prefix.length,
 			suffixLength: suffix?.length || 0,
 			stopTokenCount: stopTokens.length,
-			approach: 'clean_simple_focused'
+			useRAG: messages.useRAG,
+			knowledgeBaseId: messages.knowledgeBaseId,
+			fileName: messages.fileName,
+			language: messages.language,
+			approach: 'enhanced_with_rag_context'
 		})
 
-		return { prefix, suffix, stopTokens }
+		// Return all fields, including RAG enhancement and context information
+		return {
+			prefix,
+			suffix,
+			stopTokens,
+			// Pass through RAG enhancement fields
+			useRAG: messages.useRAG,
+			knowledgeBaseId: messages.knowledgeBaseId,
+			retrievalK: messages.retrievalK,
+			ragStrategy: messages.ragStrategy,
+			// Pass through context information
+			fileName: messages.fileName,
+			language: messages.language,
+			workspacePath: messages.workspacePath,
+			cursorPosition: messages.cursorPosition,
+			// Pass through advanced options
+			contextWindow: messages.contextWindow,
+			includeFileContext: messages.includeFileContext,
+			includeProjectContext: messages.includeProjectContext,
+			contextSources: messages.contextSources,
+		}
 	}
 
 

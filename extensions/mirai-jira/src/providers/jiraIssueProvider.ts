@@ -66,14 +66,14 @@ export class JiraIssueProvider implements vscode.TreeDataProvider<JiraTreeItem> 
 				const sprintItem = element as JiraSprintItem;
 				return this.getStatusesForSprint(sprintItem.sprintId);
 			} else if (element.contextValue === 'sprint-status') {
-				// Show issues with this status in this sprint
+				// Show issues with this status in this sprint (with hierarchy)
 				const statusItem = element as JiraSprintStatusItem;
-				return this.getIssuesForSprintStatus(statusItem.sprintId, statusItem.statusName);
+				return this.getIssuesForSprintStatus(statusItem.sprintId, statusItem.statusName, statusItem.issues);
 			} else if (element.contextValue === 'status') {
 				// Show issues with this status
 				const statusItem = element as JiraStatusItem;
 				const statusIssues = this.issues.filter(issue => issue.fields.status?.name === statusItem.statusName);
-				return statusIssues.map(issue => new JiraIssueItem(issue, this.gitService));
+				return statusIssues.map(issue => new JiraIssueItem(issue, this.gitService, this));
 			} else if (element.contextValue === 'issue') {
 				// Show Git integration for this issue
 				const issueItem = element as JiraIssueItem;
@@ -202,17 +202,17 @@ export class JiraIssueProvider implements vscode.TreeDataProvider<JiraTreeItem> 
 		const subtasks = this.getFilteredIssues().filter(issue =>
 			issue.fields.parent?.key === storyKey
 		);
-		return subtasks.map(subtask => new JiraIssueItem(subtask, this.gitService));
+		return subtasks.map(subtask => new JiraIssueItem(subtask, this.gitService, this));
 	}
 
 
 	// Sprint methods
 	private async getSprintNodes(): Promise<JiraTreeItem[]> {
 		try {
-			console.log('[Jira Debug] Fetching sprints grouped by starred projects...');
+			console.log('[Jira Debug] Fetching sprints grouped by projects with user issues...');
 
-			// Fetch sprints organized by project
-			const sprintsByProject = await this.jiraApi.getSprintsByProject(10);
+			// Fetch sprints organized by project (only projects with issues assigned to user)
+			const sprintsByProject = await this.jiraApi.getSprintsByProject(5);
 			console.log(`[Jira Debug] Found sprints for ${sprintsByProject.size} projects`);
 
 			if (sprintsByProject.size === 0) {
@@ -269,7 +269,7 @@ export class JiraIssueProvider implements vscode.TreeDataProvider<JiraTreeItem> 
 				));
 			}
 
-			console.log(`[Jira Debug] Created ${projectNodes.length} starred project nodes with sprints`);
+			console.log(`[Jira Debug] Created ${projectNodes.length} user project nodes with sprints`);
 			return projectNodes;
 
 		} catch (error) {
@@ -341,7 +341,37 @@ export class JiraIssueProvider implements vscode.TreeDataProvider<JiraTreeItem> 
 		);
 	}
 
-	private getStatusesForSprint(sprintId: string): JiraTreeItem[] {
+	private async getStatusesForSprint(sprintId: string): Promise<JiraTreeItem[]> {
+		try {
+			// Fetch all issues in this sprint (not just user's filtered issues)
+			const sprintIssues = await this.jiraApi.getSprintIssuesWithHierarchy(sprintId);
+			console.log(`[Jira Debug] Found ${sprintIssues.length} issues in sprint ${sprintId}`);
+
+			// Group issues by status
+			const statusGroups = new Map<string, JiraIssue[]>();
+			sprintIssues.forEach(issue => {
+				const status = issue.fields.status?.name || 'Unknown';
+				if (!statusGroups.has(status)) {
+					statusGroups.set(status, []);
+				}
+				statusGroups.get(status)!.push(issue);
+			});
+
+			// Create status nodes with hierarchical issue structure
+			const statusNodes: JiraTreeItem[] = [];
+			for (const [status, issues] of statusGroups.entries()) {
+				statusNodes.push(new JiraSprintStatusItem(sprintId, status, issues.length, issues));
+			}
+
+			return statusNodes;
+		} catch (error) {
+			console.error(`[Jira Debug] Failed to get issues for sprint ${sprintId}:`, error);
+			// Fallback to old method
+			return this.getStatusesForSprintFallback(sprintId);
+		}
+	}
+
+	private getStatusesForSprintFallback(sprintId: string): JiraTreeItem[] {
 		const sprintIssues = this.getFilteredIssues().filter(issue => {
 			if (sprintId === 'no-sprint') {
 				return !this.getIssueSprintId(issue);
@@ -360,15 +390,78 @@ export class JiraIssueProvider implements vscode.TreeDataProvider<JiraTreeItem> 
 		);
 	}
 
-	private getIssuesForSprintStatus(sprintId: string, statusName: string): JiraTreeItem[] {
-		const issues = this.getFilteredIssues().filter(issue => {
-			const issueSprintId = this.getIssueSprintId(issue);
-			if (sprintId === 'no-sprint') {
-				return !issueSprintId && issue.fields.status?.name === statusName;
-			}
-			return issueSprintId === sprintId && issue.fields.status?.name === statusName;
+	private getIssuesForSprintStatus(sprintId: string, statusName: string, issues?: JiraIssue[]): JiraTreeItem[] {
+		let statusIssues: JiraIssue[];
+
+		if (issues) {
+			// Use the provided issues (from the new hierarchical approach)
+			statusIssues = issues;
+		} else {
+			// Fallback to the old filtering approach
+			statusIssues = this.getFilteredIssues().filter(issue => {
+				const issueSprintId = this.getIssueSprintId(issue);
+				if (sprintId === 'no-sprint') {
+					return !issueSprintId && issue.fields.status?.name === statusName;
+				}
+				return issueSprintId === sprintId && issue.fields.status?.name === statusName;
+			});
+		}
+
+		// Organize issues hierarchically: Epics -> Stories -> Tasks -> Subtasks
+		const epicIssues = statusIssues.filter(issue =>
+			issue.fields.issuetype?.name?.toLowerCase() === 'epic'
+		);
+
+		const storyIssues = statusIssues.filter(issue =>
+			issue.fields.issuetype?.name?.toLowerCase() === 'story'
+		);
+
+		const taskIssues = statusIssues.filter(issue =>
+			issue.fields.issuetype?.name?.toLowerCase() === 'task'
+		);
+
+		const subtaskIssues = statusIssues.filter(issue =>
+			issue.fields.issuetype?.name?.toLowerCase().includes('subtask') ||
+			issue.fields.issuetype?.name?.toLowerCase().includes('sub-task') ||
+			issue.fields.parent // Has a parent, likely a subtask
+		);
+
+		const otherIssues = statusIssues.filter(issue => {
+			const issueType = issue.fields.issuetype?.name?.toLowerCase() || '';
+			return !['epic', 'story', 'task'].includes(issueType) &&
+				!issueType.includes('subtask') &&
+				!issueType.includes('sub-task') &&
+				!issue.fields.parent;
 		});
-		return issues.map(issue => new JiraIssueItem(issue, this.gitService));
+
+		const hierarchicalItems: JiraTreeItem[] = [];
+
+		// Add epics with their child stories/tasks
+		epicIssues.forEach(epic => {
+			hierarchicalItems.push(new JiraEpicItem(epic));
+		});
+
+		// Add standalone stories (not linked to epics in this status)
+		storyIssues.forEach(story => {
+			hierarchicalItems.push(new JiraStoryItem(story));
+		});
+
+		// Add standalone tasks
+		taskIssues.forEach(task => {
+			hierarchicalItems.push(new JiraIssueItem(task, this.gitService, this));
+		});
+
+		// Add subtasks (they will show their parent in the description)
+		subtaskIssues.forEach(subtask => {
+			hierarchicalItems.push(new JiraSubtaskItem(subtask, this.gitService, this));
+		});
+
+		// Add other issue types
+		otherIssues.forEach(issue => {
+			hierarchicalItems.push(new JiraIssueItem(issue, this.gitService, this));
+		});
+
+		return hierarchicalItems;
 	}
 
 	// Helper method to extract sprint ID from various possible field locations
@@ -542,6 +635,144 @@ export class JiraIssueProvider implements vscode.TreeDataProvider<JiraTreeItem> 
 	getIssueByKey(key: string): JiraIssue | undefined {
 		return this.issues.find(issue => issue.key === key);
 	}
+
+	// Utility functions for description formatting
+	private extractTextFromDescription(description: any): string {
+		if (typeof description === 'string') {
+			return description;
+		}
+
+		if (typeof description === 'object' && description !== null) {
+			// Handle Atlassian Document Format (ADF)
+			if (description.content && Array.isArray(description.content)) {
+				return this.extractTextFromADF(description);
+			}
+
+			// Handle other object formats
+			if (description.text) {
+				return description.text;
+			}
+
+			if (description.value) {
+				return description.value;
+			}
+
+			// Fallback: try to extract any text content
+			return JSON.stringify(description).replace(/[{}"\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+		}
+
+		return 'No description available';
+	}
+
+	private extractTextFromADF(adf: any): string {
+		if (!adf || !adf.content) {
+			return '';
+		}
+
+		let text = '';
+
+		const traverse = (node: any): void => {
+			if (node.text) {
+				// Handle text formatting
+				let nodeText = node.text;
+
+				// Apply markdown formatting based on marks
+				if (node.marks && Array.isArray(node.marks)) {
+					for (const mark of node.marks) {
+						switch (mark.type) {
+							case 'strong':
+								nodeText = `**${nodeText}**`;
+								break;
+							case 'em':
+								nodeText = `*${nodeText}*`;
+								break;
+							case 'code':
+								nodeText = `\`${nodeText}\``;
+								break;
+							case 'link':
+								if (mark.attrs && mark.attrs.href) {
+									nodeText = `[${nodeText}](${mark.attrs.href})`;
+								}
+								break;
+						}
+					}
+				}
+
+				text += nodeText;
+			}
+
+			if (node.content && Array.isArray(node.content)) {
+				node.content.forEach(traverse);
+			}
+
+			// Add appropriate formatting for different node types
+			switch (node.type) {
+				case 'paragraph':
+					text += '\n\n';
+					break;
+				case 'hardBreak':
+					text += '\n';
+					break;
+				case 'listItem':
+					text += '\n• ';
+					break;
+				case 'orderedList':
+					text += '\n';
+					break;
+				case 'bulletList':
+					text += '\n';
+					break;
+				case 'heading': {
+					const level = node.attrs?.level || 1;
+					text += '\n' + '#'.repeat(level) + ' ';
+					break;
+				}
+				case 'codeBlock':
+					text += '\n```\n';
+					if (node.content) {
+						node.content.forEach(traverse);
+					}
+					text += '\n```\n';
+					return; // Don't traverse content again
+				case 'blockquote':
+					text += '\n> ';
+					break;
+			}
+		};
+
+		adf.content.forEach(traverse);
+
+		// Clean up excessive newlines and whitespace
+		return text
+			.replace(/\n{3,}/g, '\n\n') // Replace 3+ newlines with 2
+			.replace(/^\n+|\n+$/g, '') // Remove leading/trailing newlines
+			.trim();
+	}
+
+	public formatDescriptionForTooltip(description: any, maxLength: number = 300): string {
+		if (!description) {
+			return '';
+		}
+
+		const extractedText = this.extractTextFromDescription(description);
+
+		if (extractedText.length <= maxLength) {
+			return extractedText;
+		}
+
+		// Find a good breaking point (end of sentence or paragraph)
+		const truncated = extractedText.substring(0, maxLength);
+		const lastSentence = truncated.lastIndexOf('.');
+		const lastNewline = truncated.lastIndexOf('\n');
+
+		const breakPoint = Math.max(lastSentence, lastNewline);
+
+		if (breakPoint > maxLength * 0.7) { // If we found a good break point
+			return truncated.substring(0, breakPoint + 1) + '\n\n*[Click to view full description]*';
+		} else {
+			return truncated + '...\n\n*[Click to view full description]*';
+		}
+	}
 }
 
 abstract class JiraTreeItem extends vscode.TreeItem {
@@ -601,11 +832,25 @@ class JiraStatusItem extends JiraTreeItem {
 }
 
 class JiraIssueItem extends JiraTreeItem {
-	constructor(public readonly issue: JiraIssue, private gitService?: GitService) {
+	constructor(
+		public readonly issue: JiraIssue,
+		private gitService?: GitService,
+		private provider?: JiraIssueProvider
+	) {
+		// Determine context value based on issue title
+		const isDesignIssue = issue.fields.summary.toLowerCase().includes('design');
+		const contextValue = isDesignIssue ? 'design-issue' : 'issue';
+
+		// Debug logging for design issue detection
+		if (isDesignIssue) {
+			console.log(`🎨 [JiraIssueProvider] Detected design issue: ${issue.key} - "${issue.fields.summary}"`);
+			console.log(`🎨 [JiraIssueProvider] Context value set to: ${contextValue}`);
+		}
+
 		super(
 			`${issue.key}: ${issue.fields.summary}`,
 			gitService ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None,
-			'issue'
+			contextValue
 		);
 
 		this.description = `${issue.fields.issuetype?.name || 'Unknown'} • ${issue.fields.status?.name || 'Unknown'}`;
@@ -622,18 +867,45 @@ class JiraIssueItem extends JiraTreeItem {
 
 	private buildTooltip(): vscode.MarkdownString {
 		const tooltip = new vscode.MarkdownString();
-		tooltip.appendMarkdown(`**${this.issue.key}**: ${this.issue.fields.summary}\n\n`);
-		tooltip.appendMarkdown(`**Type**: ${this.issue.fields.issuetype?.name || 'Unknown'}\n`);
-		tooltip.appendMarkdown(`**Status**: ${this.issue.fields.status?.name || 'Unknown'}\n`);
-		tooltip.appendMarkdown(`**Priority**: ${this.issue.fields.priority?.name || 'None'}\n`);
-		tooltip.appendMarkdown(`**Assignee**: ${this.issue.fields.assignee?.displayName || 'Unassigned'}\n`);
-		tooltip.appendMarkdown(`**Updated**: ${new Date(this.issue.fields.updated).toLocaleDateString()}\n\n`);
+		tooltip.supportHtml = true;
+		tooltip.isTrusted = true;
 
+		// Header with issue key and summary
+		tooltip.appendMarkdown(`## ${this.issue.key}: ${this.issue.fields.summary}\n\n`);
+
+		// Create a nice table for key information
+		tooltip.appendMarkdown(`| Field | Value |\n`);
+		tooltip.appendMarkdown(`|-------|-------|\n`);
+		tooltip.appendMarkdown(`| **Type** | ${this.issue.fields.issuetype?.name || 'Unknown'} |\n`);
+		tooltip.appendMarkdown(`| **Status** | ${this.issue.fields.status?.name || 'Unknown'} |\n`);
+		tooltip.appendMarkdown(`| **Priority** | ${this.issue.fields.priority?.name || 'None'} |\n`);
+		tooltip.appendMarkdown(`| **Assignee** | ${this.issue.fields.assignee?.displayName || 'Unassigned'} |\n`);
+		tooltip.appendMarkdown(`| **Reporter** | ${this.issue.fields.reporter?.displayName || 'Unknown'} |\n`);
+		tooltip.appendMarkdown(`| **Updated** | ${new Date(this.issue.fields.updated).toLocaleDateString()} |\n\n`);
+
+		// Add components and labels if they exist
+		if (this.issue.fields.components && this.issue.fields.components.length > 0) {
+			const components = this.issue.fields.components.map(c => c.name).join(', ');
+			tooltip.appendMarkdown(`**Components:** ${components}\n\n`);
+		}
+
+		if (this.issue.fields.labels && this.issue.fields.labels.length > 0) {
+			const labels = this.issue.fields.labels.join(', ');
+			tooltip.appendMarkdown(`**Labels:** ${labels}\n\n`);
+		}
+
+		// Add parent information if it's a subtask
+		if (this.issue.fields.parent) {
+			tooltip.appendMarkdown(`**Parent:** [${this.issue.fields.parent.key}] ${this.issue.fields.parent.fields.summary}\n\n`);
+		}
+
+		// Add formatted description
 		if (this.issue.fields.description) {
-			const desc = this.issue.fields.description.length > 200
-				? this.issue.fields.description.substring(0, 200) + '...'
-				: this.issue.fields.description;
-			tooltip.appendMarkdown(`**Description**: ${desc}`);
+			const formattedDesc = this.provider ?
+				this.provider.formatDescriptionForTooltip(this.issue.fields.description, 400) :
+				(this.issue.fields.description.length > 200 ? this.issue.fields.description.substring(0, 200) + '...' : this.issue.fields.description);
+
+			tooltip.appendMarkdown(`### Description\n\n${formattedDesc}`);
 		}
 
 		return tooltip;
@@ -678,10 +950,20 @@ class JiraStoryItem extends JiraTreeItem {
 		public readonly story: JiraIssue,
 		public readonly storyKey: string = story.key
 	) {
+		// Determine context value based on story title
+		const isDesignStory = story.fields.summary.toLowerCase().includes('design');
+		const contextValue = isDesignStory ? 'design-story' : 'story';
+
+		// Debug logging for design story detection
+		if (isDesignStory) {
+			console.log(`🎨 [JiraStoryItem] Detected design story: ${story.key} - "${story.fields.summary}"`);
+			console.log(`🎨 [JiraStoryItem] Context value set to: ${contextValue}`);
+		}
+
 		super(
 			`📖 ${story.key}: ${story.fields.summary}`,
 			vscode.TreeItemCollapsibleState.Collapsed,
-			'story'
+			contextValue
 		);
 
 		this.description = `Story • ${story.fields.status?.name || 'Unknown'}`;
@@ -711,7 +993,8 @@ class JiraSprintStatusItem extends JiraTreeItem {
 	constructor(
 		public readonly sprintId: string,
 		public readonly statusName: string,
-		public readonly issueCount: number
+		public readonly issueCount: number,
+		public readonly issues?: JiraIssue[]
 	) {
 		super(
 			`${statusName} (${issueCount})`,
@@ -734,6 +1017,89 @@ class JiraSprintStatusItem extends JiraTreeItem {
 		} else {
 			return new vscode.ThemeIcon('circle-filled');
 		}
+	}
+}
+
+class JiraSubtaskItem extends JiraTreeItem {
+	constructor(
+		public readonly subtask: JiraIssue,
+		private gitService?: GitService,
+		private provider?: JiraIssueProvider
+	) {
+		// Determine context value based on subtask title
+		const isDesignSubtask = subtask.fields.summary.toLowerCase().includes('design');
+		const contextValue = isDesignSubtask ? 'design-issue' : 'issue';
+
+		// Debug logging for design subtask detection
+		if (isDesignSubtask) {
+			console.log(`🎨 [JiraSubtaskItem] Detected design subtask: ${subtask.key} - "${subtask.fields.summary}"`);
+			console.log(`🎨 [JiraSubtaskItem] Context value set to: ${contextValue}`);
+		}
+
+		const parentInfo = subtask.fields.parent ? ` (${subtask.fields.parent.key})` : '';
+		super(
+			`🔸 ${subtask.key}: ${subtask.fields.summary}${parentInfo}`,
+			gitService ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None,
+			contextValue
+		);
+
+		this.description = `${subtask.fields.issuetype?.name || 'Subtask'} • ${subtask.fields.status?.name || 'Unknown'}`;
+		this.tooltip = this.buildTooltip();
+		this.iconPath = new vscode.ThemeIcon('symbol-property', new vscode.ThemeColor('charts.orange'));
+
+		// Add command to open issue details
+		this.command = {
+			command: 'mirai-jira.viewIssueDetails',
+			title: 'View Issue Details',
+			arguments: [subtask.key]
+		};
+	}
+
+	private buildTooltip(): vscode.MarkdownString {
+		const tooltip = new vscode.MarkdownString();
+		tooltip.supportHtml = true;
+		tooltip.isTrusted = true;
+
+		// Header with subtask key and summary
+		tooltip.appendMarkdown(`## 🔸 ${this.subtask.key}: ${this.subtask.fields.summary}\n\n`);
+
+		// Add parent information prominently if it exists
+		if (this.subtask.fields.parent) {
+			tooltip.appendMarkdown(`### Parent Issue\n`);
+			tooltip.appendMarkdown(`**[${this.subtask.fields.parent.key}]** ${this.subtask.fields.parent.fields.summary}\n\n`);
+		}
+
+		// Create a nice table for key information
+		tooltip.appendMarkdown(`| Field | Value |\n`);
+		tooltip.appendMarkdown(`|-------|-------|\n`);
+		tooltip.appendMarkdown(`| **Type** | ${this.subtask.fields.issuetype?.name || 'Subtask'} |\n`);
+		tooltip.appendMarkdown(`| **Status** | ${this.subtask.fields.status?.name || 'Unknown'} |\n`);
+		tooltip.appendMarkdown(`| **Priority** | ${this.subtask.fields.priority?.name || 'None'} |\n`);
+		tooltip.appendMarkdown(`| **Assignee** | ${this.subtask.fields.assignee?.displayName || 'Unassigned'} |\n`);
+		tooltip.appendMarkdown(`| **Reporter** | ${this.subtask.fields.reporter?.displayName || 'Unknown'} |\n`);
+		tooltip.appendMarkdown(`| **Updated** | ${new Date(this.subtask.fields.updated).toLocaleDateString()} |\n\n`);
+
+		// Add components and labels if they exist
+		if (this.subtask.fields.components && this.subtask.fields.components.length > 0) {
+			const components = this.subtask.fields.components.map(c => c.name).join(', ');
+			tooltip.appendMarkdown(`**Components:** ${components}\n\n`);
+		}
+
+		if (this.subtask.fields.labels && this.subtask.fields.labels.length > 0) {
+			const labels = this.subtask.fields.labels.join(', ');
+			tooltip.appendMarkdown(`**Labels:** ${labels}\n\n`);
+		}
+
+		// Add formatted description
+		if (this.subtask.fields.description) {
+			const formattedDesc = this.provider ?
+				this.provider.formatDescriptionForTooltip(this.subtask.fields.description, 300) :
+				(this.subtask.fields.description.length > 200 ? this.subtask.fields.description.substring(0, 200) + '...' : this.subtask.fields.description);
+
+			tooltip.appendMarkdown(`### Description\n\n${formattedDesc}`);
+		}
+
+		return tooltip;
 	}
 }
 // Git integration tree items
@@ -846,13 +1212,13 @@ class JiraProjectSprintItem extends JiraTreeItem {
 		public readonly sprintItems: JiraTreeItem[]
 	) {
 		super(
-			`⭐ ${project.key} - ${project.name} (${sprintCount} sprints, ${totalIssues} issues)`,
+			`👤 ${project.key} - ${project.name} (${sprintCount} sprints, ${totalIssues} issues)`,
 			vscode.TreeItemCollapsibleState.Collapsed,
 			'project-sprint'
 		);
 
-		this.tooltip = `Starred Project: ${project.name}\nYou have starred this project\nSprints: ${sprintCount}\nTotal Issues: ${totalIssues}`;
-		this.iconPath = new vscode.ThemeIcon('star-full', new vscode.ThemeColor('charts.yellow'));
+		this.tooltip = `Project with your issues: ${project.name}\nYou have issues assigned in this project\nSprints: ${sprintCount}\nTotal Issues: ${totalIssues}`;
+		this.iconPath = new vscode.ThemeIcon('person', new vscode.ThemeColor('charts.blue'));
 	}
 }
 

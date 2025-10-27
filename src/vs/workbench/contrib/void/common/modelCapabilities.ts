@@ -88,12 +88,11 @@ export const defaultModelsOfProvider = {
 		// 'gpt-4o-mini',
 	],
 	anthropic: [ // https://docs.anthropic.com/en/docs/about-claude/models
-		'claude-opus-4-0',
-		'claude-sonnet-4-0',
-		'claude-3-7-sonnet-latest',
-		'claude-3-5-sonnet-latest',
-		'claude-3-5-haiku-latest',
-		'claude-3-opus-latest',
+		// Note: Claude models are also available via backendProxy
+		// Keeping only models that are exclusively available via direct Anthropic API
+		'claude-3-5-sonnet-20241022',
+		'claude-3-5-haiku-20241022',
+		'claude-3-opus-20240229',
 	],
 	xAI: [ // https://docs.x.ai/docs/models?cluster=us-east-1
 		'grok-2',
@@ -186,6 +185,27 @@ export const defaultModelsOfProvider = {
 		'mistral-medium-latest',
 		'ministral-3b-latest',
 		'ministral-8b-latest',
+		// AWS Bedrock models - Claude on Bedrock
+		'anthropic.claude-3-5-sonnet-20241022-v2:0',
+		'anthropic.claude-3-5-sonnet-20240620-v1:0',
+		'anthropic.claude-3-5-haiku-20241022-v1:0',
+		'anthropic.claude-3-opus-20240229-v1:0',
+		'anthropic.claude-3-sonnet-20240229-v1:0',
+		'anthropic.claude-3-haiku-20240307-v1:0',
+		// AWS Bedrock - Amazon Titan
+		'amazon.titan-text-premier-v1:0',
+		'amazon.titan-text-express-v1',
+		'amazon.titan-text-lite-v1',
+		// AWS Bedrock - Meta Llama
+		'meta.llama3-2-90b-instruct-v1:0',
+		'meta.llama3-2-11b-instruct-v1:0',
+		'meta.llama3-2-3b-instruct-v1:0',
+		'meta.llama3-2-1b-instruct-v1:0',
+		'meta.llama3-1-70b-instruct-v1:0',
+		'meta.llama3-1-8b-instruct-v1:0',
+		// AWS Bedrock - Mistral
+		'mistral.mistral-large-2407-v1:0',
+		'mistral.mistral-small-2402-v1:0',
 	],
 
 
@@ -1157,11 +1177,181 @@ const microsoftAzureSettings: VoidStaticProviderInfo = {
 
 // ---------------- AWS BEDROCK ----------------
 const awsBedrockModelOptions = {
+	// Claude 3.5 on Bedrock
+	'anthropic.claude-3-5-sonnet-20241022-v2:0': {
+		contextWindow: 200_000,
+		reservedOutputTokenSpace: 8_192,
+		cost: { input: 3.00, output: 15.00 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'anthropic-style',
+		supportsSystemMessage: 'separated',
+		reasoningCapabilities: false,
+	},
+	'anthropic.claude-3-5-haiku-20241022-v1:0': {
+		contextWindow: 200_000,
+		reservedOutputTokenSpace: 8_192,
+		cost: { input: 0.80, output: 4.00 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'anthropic-style',
+		supportsSystemMessage: 'separated',
+		reasoningCapabilities: false,
+	},
+	// Amazon Titan models
+	'amazon.titan-text-premier-v1:0': {
+		contextWindow: 32_000,
+		reservedOutputTokenSpace: 8_192,
+		cost: { input: 0.50, output: 1.50 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'openai-style',
+		supportsSystemMessage: 'system-role',
+		reasoningCapabilities: false,
+	},
+	'amazon.titan-text-express-v1': {
+		contextWindow: 8_000,
+		reservedOutputTokenSpace: 4_096,
+		cost: { input: 0.20, output: 0.60 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'openai-style',
+		supportsSystemMessage: 'system-role',
+		reasoningCapabilities: false,
+	},
+	// Meta Llama on Bedrock
+	'meta.llama3-2-90b-instruct-v1:0': {
+		contextWindow: 128_000,
+		reservedOutputTokenSpace: 4_096,
+		cost: { input: 0.80, output: 2.40 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'openai-style',
+		supportsSystemMessage: 'system-role',
+		reasoningCapabilities: false,
+	},
+	'meta.llama3-1-70b-instruct-v1:0': {
+		contextWindow: 128_000,
+		reservedOutputTokenSpace: 4_096,
+		cost: { input: 0.99, output: 0.99 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'openai-style',
+		supportsSystemMessage: 'system-role',
+		reasoningCapabilities: false,
+	},
+	// Mistral on Bedrock
+	'mistral.mistral-large-2407-v1:0': {
+		contextWindow: 128_000,
+		reservedOutputTokenSpace: 8_192,
+		cost: { input: 3.00, output: 9.00 },
+		downloadable: false,
+		supportsFIM: false,
+		specialToolFormat: 'openai-style',
+		supportsSystemMessage: 'system-role',
+		reasoningCapabilities: false,
+	},
 } as const satisfies Record<string, VoidStaticModelInfo>
 
 const awsBedrockSettings: VoidStaticProviderInfo = {
 	modelOptions: awsBedrockModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => {
+		const lower = modelName.toLowerCase()
+
+		// Claude models on Bedrock
+		if (lower.includes('anthropic.claude-3-5-sonnet')) {
+			return {
+				modelName,
+				recognizedModelName: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
+				...awsBedrockModelOptions['anthropic.claude-3-5-sonnet-20241022-v2:0']
+			}
+		}
+		if (lower.includes('anthropic.claude-3-5-haiku')) {
+			return {
+				modelName,
+				recognizedModelName: 'anthropic.claude-3-5-haiku-20241022-v1:0',
+				...awsBedrockModelOptions['anthropic.claude-3-5-haiku-20241022-v1:0']
+			}
+		}
+		if (lower.includes('anthropic.claude-3-opus')) {
+			return {
+				modelName,
+				recognizedModelName: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
+				...awsBedrockModelOptions['anthropic.claude-3-5-sonnet-20241022-v2:0']
+			}
+		}
+		if (lower.includes('anthropic.claude')) {
+			return {
+				modelName,
+				recognizedModelName: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
+				...awsBedrockModelOptions['anthropic.claude-3-5-sonnet-20241022-v2:0']
+			}
+		}
+
+		// Amazon Titan models
+		if (lower.includes('amazon.titan-text-premier')) {
+			return {
+				modelName,
+				recognizedModelName: 'amazon.titan-text-premier-v1:0',
+				...awsBedrockModelOptions['amazon.titan-text-premier-v1:0']
+			}
+		}
+		if (lower.includes('amazon.titan-text-express')) {
+			return {
+				modelName,
+				recognizedModelName: 'amazon.titan-text-express-v1',
+				...awsBedrockModelOptions['amazon.titan-text-express-v1']
+			}
+		}
+		if (lower.includes('amazon.titan')) {
+			return {
+				modelName,
+				recognizedModelName: 'amazon.titan-text-express-v1',
+				...awsBedrockModelOptions['amazon.titan-text-express-v1']
+			}
+		}
+
+		// Meta Llama models on Bedrock
+		if (lower.includes('meta.llama3-2-90b') || lower.includes('meta.llama3.2-90b')) {
+			return {
+				modelName,
+				recognizedModelName: 'meta.llama3-2-90b-instruct-v1:0',
+				...awsBedrockModelOptions['meta.llama3-2-90b-instruct-v1:0']
+			}
+		}
+		if (lower.includes('meta.llama3-1-70b') || lower.includes('meta.llama3.1-70b')) {
+			return {
+				modelName,
+				recognizedModelName: 'meta.llama3-1-70b-instruct-v1:0',
+				...awsBedrockModelOptions['meta.llama3-1-70b-instruct-v1:0']
+			}
+		}
+		if (lower.includes('meta.llama')) {
+			return {
+				modelName,
+				recognizedModelName: 'meta.llama3-1-70b-instruct-v1:0',
+				...awsBedrockModelOptions['meta.llama3-1-70b-instruct-v1:0']
+			}
+		}
+
+		// Mistral models on Bedrock
+		if (lower.includes('mistral.mistral-large')) {
+			return {
+				modelName,
+				recognizedModelName: 'mistral.mistral-large-2407-v1:0',
+				...awsBedrockModelOptions['mistral.mistral-large-2407-v1:0']
+			}
+		}
+		if (lower.includes('mistral.')) {
+			return {
+				modelName,
+				recognizedModelName: 'mistral.mistral-large-2407-v1:0',
+				...awsBedrockModelOptions['mistral.mistral-large-2407-v1:0']
+			}
+		}
+
+		return null
+	},
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 	},
@@ -1510,13 +1700,14 @@ const modelSettingsOfProvider: { [providerName in ProviderName]: VoidStaticProvi
 	awsBedrock: awsBedrockSettings,
 	backendProxy: {
 		...openAISettings,
-		// Add Claude and Mistral model capabilities to backend proxy
+		// Add Claude, Mistral, and Bedrock model capabilities to backend proxy
 		modelOptions: {
 			...openAISettings.modelOptions,
 			...anthropicSettings.modelOptions, // Include Claude models
 			...mistralSettings.modelOptions, // Include Mistral models
+			...awsBedrockSettings.modelOptions, // Include Bedrock models
 		},
-		// Override fallback to support OpenAI, Anthropic, and Mistral models
+		// Override fallback to support OpenAI, Anthropic, Mistral, and Bedrock models
 		modelOptionsFallback: (modelName) => {
 			// Try OpenAI fallback first
 			const openAIResult = openAISettings.modelOptionsFallback(modelName);
@@ -1529,6 +1720,10 @@ const modelSettingsOfProvider: { [providerName in ProviderName]: VoidStaticProvi
 			// Try Mistral fallback
 			const mistralResult = mistralSettings.modelOptionsFallback(modelName);
 			if (mistralResult) return mistralResult;
+
+			// Try Bedrock fallback
+			const bedrockResult = awsBedrockSettings.modelOptionsFallback(modelName);
+			if (bedrockResult) return bedrockResult;
 
 			return null;
 		}

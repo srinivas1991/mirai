@@ -15,13 +15,14 @@ import { Disposable } from '../../../../base/common/lifecycle.js';
 import { IVoidSettingsService } from './voidSettingsService.js';
 import { IMCPService } from './mcpService.js';
 import { IGlobalAuthService } from './globalAuthService.js';
+import { IAiToolRegistryService } from '../../../services/aiTools/common/aiToolRegistryService.js';
 
 // calls channel to implement features
 export const ILLMMessageService = createDecorator<ILLMMessageService>('llmMessageService');
 
 export interface ILLMMessageService {
 	readonly _serviceBrand: undefined;
-	sendLLMMessage: (params: ServiceSendLLMMessageParams) => string | null;
+	sendLLMMessage: (params: ServiceSendLLMMessageParams) => Promise<string | null>;
 	abort: (requestId: string) => void;
 	ollamaList: (params: ServiceModelListParams<OllamaModelResponse>) => void;
 	openAICompatibleList: (params: ServiceModelListParams<OpenaiCompatibleModelResponse>) => void;
@@ -65,6 +66,7 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 		// @INotificationService private readonly notificationService: INotificationService,
 		@IMCPService private readonly mcpService: IMCPService,
 		@IGlobalAuthService private readonly globalAuthService: IGlobalAuthService,
+		@IAiToolRegistryService private readonly aiToolRegistryService: IAiToolRegistryService,
 	) {
 		super()
 
@@ -109,7 +111,7 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 
 	}
 
-	sendLLMMessage(params: ServiceSendLLMMessageParams) {
+	async sendLLMMessage(params: ServiceSendLLMMessageParams) {
 		const { onText, onFinalMessage, onError, onAbort, modelSelection, ...proxyParams } = params;
 
 		// 🔐 AUTH GUARD: Check if user is authenticated
@@ -135,7 +137,62 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 
 		const { settingsOfProvider, } = this.voidSettingsService.state
 
-		const mcpTools = this.mcpService.getMCPTools()
+		// Smart tool selection: Get relevant tools based on user message instead of all MCP tools
+		let mcpTools: any = null;
+		let toolSelectionMetadata: any = null;
+
+		if (params.messagesType === 'chatMessages' && params.messages && params.messages.length > 0) {
+			// Extract user message for tool selection
+			const lastMessage = params.messages[params.messages.length - 1];
+			let userMessage = '';
+
+			// Handle different message types
+			if ('content' in lastMessage && typeof lastMessage.content === 'string') {
+				userMessage = lastMessage.content;
+			} else if ('parts' in lastMessage) {
+				// Handle Gemini format
+				const textParts = lastMessage.parts.filter(part => 'text' in part) as { text: string }[];
+				userMessage = textParts.map(part => part.text).join(' ');
+			}
+
+			if (userMessage.trim()) {
+				try {
+					const toolSelection = await this.aiToolRegistryService.getRelevantTools({
+						userPrompt: userMessage,
+						maxTools: 5
+					});
+
+					// Convert selected tools to MCP format for backward compatibility
+					mcpTools = toolSelection.selectedTools
+						.filter((tool: any) => tool.mcpRef) // Only include MCP tools
+						.map((tool: any) => ({
+							name: tool.name,
+							description: tool.description,
+							mcpServerName: tool.mcpRef,
+							params: tool.compactSchema?.parameters || {}
+						}));
+
+					toolSelectionMetadata = {
+						confidence: toolSelection.confidence,
+						selectionReason: toolSelection.selectionReason,
+						totalAvailableTools: this.aiToolRegistryService.getAllTools().length,
+						selectedToolsCount: toolSelection.selectedTools.length
+					};
+
+					console.log(`🔧 [LLM Service] Smart tool selection: ${toolSelection.selectedTools.length} tools selected (confidence: ${toolSelection.confidence.toFixed(2)})`);
+					console.log(`🔧 [LLM Service] Selection reason: ${toolSelection.selectionReason}`);
+				} catch (error) {
+					console.warn('[LLM Service] Tool selection failed, falling back to all MCP tools:', error);
+					mcpTools = this.mcpService.getMCPTools();
+				}
+			} else {
+				// No user message, use all MCP tools as fallback
+				mcpTools = this.mcpService.getMCPTools();
+			}
+		} else {
+			// Non-chat messages (FIM, etc.), use all MCP tools
+			mcpTools = this.mcpService.getMCPTools();
+		}
 
 		// 🔐 Get Mirai Auth token for debugging
 		const miraiToken = this.globalAuthService.getMiraiToken();
@@ -146,6 +203,18 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 			console.log(`⚠️ [LLM Service] No Mirai token available`);
 		}
 
+		// 📚 Get knowledge base ID from params (passed from browser layer)
+		const knowledgeBaseId: string | null = params.knowledgeBaseId || null;
+		if (knowledgeBaseId) {
+			console.log(`📚 [LLM Service] Using knowledge base: ${knowledgeBaseId}`);
+		}
+
+		// 📁 Workspace context is passed from the caller (browser layer) to avoid layering violations
+		const workspaceContext = params.messagesType === 'chatMessages' ? params.workspaceContext : undefined;
+		if (workspaceContext) {
+			console.log(`📁 [LLM Service] Received workspace context: ${workspaceContext.workspaceFolders.length} folders`);
+		}
+
 		// add state for request id
 		const requestId = generateUuid();
 		this.llmMessageHooks.onText[requestId] = onText
@@ -153,15 +222,21 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 		this.llmMessageHooks.onError[requestId] = onError
 		this.llmMessageHooks.onAbort[requestId] = onAbort // used internally only
 
-		// params will be stripped of all its functions over the IPC channel
-		this.channel.call('sendLLMMessage', {
+		// Build the params object to send over IPC (functions are stripped)
+		const mainParams: MainSendLLMMessageParams = {
 			...proxyParams,
 			requestId,
 			settingsOfProvider,
 			modelSelection,
 			mcpTools,
+			toolSelectionMetadata, // Pass tool selection metadata for logging/telemetry
 			miraiToken: miraiToken, // 🔐 Pass Mirai Auth token
-		} satisfies MainSendLLMMessageParams);
+			knowledgeBaseId: knowledgeBaseId, // 📚 Pass knowledge base ID for RAG
+			workspaceContext: workspaceContext, // 📁 Pass workspace context separately for backend
+		} as MainSendLLMMessageParams;
+
+		// params will be stripped of all its functions over the IPC channel
+		this.channel.call('sendLLMMessage', mainParams);
 
 		return requestId
 	}
@@ -171,7 +246,6 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 		this.channel.call('abort', { requestId } satisfies MainLLMMessageAbortParams);
 		this._clearChannelHooks(requestId)
 	}
-
 
 	ollamaList = (params: ServiceModelListParams<OllamaModelResponse>) => {
 		const { onSuccess, onError, ...proxyParams } = params

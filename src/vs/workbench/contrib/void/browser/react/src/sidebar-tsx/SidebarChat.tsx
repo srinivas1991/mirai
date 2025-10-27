@@ -1444,6 +1444,7 @@ const titleOfBuiltinToolName = {
 
 	'read_lint_errors': { done: `Read lint errors`, proposed: 'Read lint errors', running: loadingTitleWrapper('Reading lint errors') },
 	'search_in_file': { done: 'Searched in file', proposed: 'Search in file', running: loadingTitleWrapper('Searching in file') },
+	'search_knowledge_base': { done: 'Searched knowledge base', proposed: 'Search knowledge base', running: loadingTitleWrapper('Searching knowledge base') },
 } as const satisfies Record<BuiltinToolName, { done: any, proposed: any, running: any }>
 
 
@@ -1582,6 +1583,12 @@ const toolNameToDesc = (toolName: BuiltinToolName, _toolParams: BuiltinToolCallP
 			return {
 				desc1: getBasename(toolParams.uri.fsPath),
 				desc1Info: getRelative(toolParams.uri, accessor),
+			}
+		},
+		'search_knowledge_base': () => {
+			const toolParams = _toolParams as BuiltinToolCallParams['search_knowledge_base']
+			return {
+				desc1: `"${toolParams.query}"`,
 			}
 		}
 	}
@@ -2282,6 +2289,64 @@ const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapper: Res
 
 			return <ToolHeaderWrapper {...componentParams} />
 		},
+	},
+
+	'search_knowledge_base': {
+		resultWrapper: ({ toolMessage }) => {
+			const accessor = useAccessor()
+			const toolsService = accessor.get('IToolsService')
+
+			const { desc1, desc1Info } = toolNameToDesc(toolMessage.name, toolMessage.params, accessor)
+			const title = getTitle(toolMessage)
+			const icon = null
+
+			if (toolMessage.type === 'tool_request') return null // do not show past requests
+
+			const isError = false
+			const isRejected = toolMessage.type === 'rejected'
+			const { rawParams, params } = toolMessage
+			const componentParams: ToolHeaderParams = { title, desc1, desc1Info, isError, icon, isRejected, }
+
+			if (toolMessage.type === 'success') {
+				const { result } = toolMessage
+				const resultString = toolsService.stringOfResult['search_knowledge_base'](params, result)
+
+				componentParams.children = <ToolChildrenWrapper>
+					<SmallProseWrapper>
+						<ChatMarkdownRender
+							string={resultString}
+							chatMessageLocation={undefined}
+							isApplyEnabled={false}
+							isLinkDetectionEnabled={true}
+						/>
+					</SmallProseWrapper>
+				</ToolChildrenWrapper>
+
+				if (result.hasNextPage && params.pageNumber === 1)  // first page
+					componentParams.desc2 = `(truncated after ${Math.round(MAX_FILE_CHARS_PAGE) / 1000}k)`
+				else if (params.pageNumber > 1) // subsequent pages
+					componentParams.desc2 = `(part ${params.pageNumber})`
+			}
+			else if (toolMessage.type === 'tool_error') {
+				const { result } = toolMessage
+				componentParams.bottomChildren = <BottomChildren title='Error'>
+					<CodeChildren>
+						{result}
+					</CodeChildren>
+				</BottomChildren>
+			}
+			else if (toolMessage.type === 'running_now') {
+				// Show progress indicator while searching
+				componentParams.children = <ToolChildrenWrapper>
+					<div className='text-void-fg-3 text-sm py-2 flex items-center gap-2'>
+						<IconLoading className='opacity-70' />
+						<span>Querying knowledge base...</span>
+					</div>
+				</ToolChildrenWrapper>
+			}
+
+			return <ToolHeaderWrapper {...componentParams} />
+		}
 	},
 
 	// ---

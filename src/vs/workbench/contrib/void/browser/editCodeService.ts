@@ -1504,7 +1504,7 @@ class EditCodeService extends Disposable implements IEditCodeService {
 				let weAreAborting = false
 
 
-				streamRequestIdRef.current = this._llmMessageService.sendLLMMessage({
+				streamRequestIdRef.current = await this._llmMessageService.sendLLMMessage({
 					messagesType: 'chatMessages',
 					logging: { loggingName: `Edit (Writeover) - ${from}` },
 					messages,
@@ -1950,7 +1950,7 @@ class EditCodeService extends Disposable implements IEditCodeService {
 					this._refreshStylesAndDiffsInURI(uri)
 				}
 
-				streamRequestIdRef.current = this._llmMessageService.sendLLMMessage({
+				streamRequestIdRef.current = await this._llmMessageService.sendLLMMessage({
 					messagesType: 'chatMessages',
 					logging: { loggingName: `Edit (Search/Replace) - ${from}` },
 					messages,

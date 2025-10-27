@@ -251,6 +251,26 @@ registerAction2(class extends Action2 {
 	}
 })
 
+// Clear all threads command
+const VOID_CLEAR_ALL_THREADS_ACTION_ID = 'void.clearAllThreads'
+registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id: VOID_CLEAR_ALL_THREADS_ACTION_ID,
+			title: localize2('voidClearAllThreads', 'Mirai: Clear All Chat Threads'),
+			f1: true, // Show in command palette
+		});
+	}
+	async run(accessor: ServicesAccessor): Promise<void> {
+		const chatThreadService = accessor.get(IChatThreadService)
+		const metricsService = accessor.get(IMetricsService)
+
+		metricsService.capture('Chat Navigation', { type: 'Clear All Threads' })
+		chatThreadService.clearAllThreads()
+		await chatThreadService.focusCurrentChat()
+	}
+})
+
 // Send message to chat command (for extensions)
 const VOID_SEND_CHAT_MESSAGE_ACTION_ID = 'void.sendChatMessage'
 registerAction2(class extends Action2 {

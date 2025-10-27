@@ -22,6 +22,8 @@ import { IVoidSettingsService } from '../common/voidSettingsService.js';
 import { FeatureName } from '../common/voidSettingsTypes.js';
 import { getModelCapabilities } from '../common/modelCapabilities.js';
 import { IConvertToLLMMessageService } from './convertToLLMMessageService.js';
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+import { IRAGKnowledgeBaseService } from './ragKnowledgeBaseService.js';
 // import { IContextGatheringService } from './contextGatheringService.js';
 
 
@@ -803,7 +805,22 @@ export class AutocompleteService extends Disposable implements IAutocompleteServ
 		} : undefined
 
 		// set parameters of `newAutocompletion` appropriately
-		newAutocompletion.llmPromise = new Promise(async (resolve, reject) => {
+		const setupFIMRequest = async () => {
+			// Gather context information for enhanced FIM
+			const fileUri = model.uri;
+			const fileName = fileUri.path.split('/').pop() || '';
+			const language = model.getLanguageId();
+			const cursorOffset = model.getOffsetAt(position);
+
+			// Get workspace information
+			const workspaceFolders = this._workspaceContextService.getWorkspace().folders;
+			const workspacePath = workspaceFolders.length > 0 ? workspaceFolders[0].uri.fsPath : undefined;
+
+			// Get knowledge base ID for RAG enhancement
+			let knowledgeBaseId: string | null = null;
+			if (workspaceFolders.length > 0) {
+				knowledgeBaseId = await this._ragKnowledgeBaseService.getKnowledgeBaseForWorkspace(workspaceFolders[0].uri);
+			}
 
 			// Prepare FIM message with enhanced context
 			const fimMessages = await this._convertToLLMMessageService.prepareFIMMessage({
@@ -811,71 +828,92 @@ export class AutocompleteService extends Disposable implements IAutocompleteServ
 					prefix: llmPrefix,
 					suffix: llmSuffix,
 					stopTokens: stopTokens,
+					// RAG Enhancement
+					useRAG: !!knowledgeBaseId,
+					knowledgeBaseId: knowledgeBaseId || undefined,
+					retrievalK: 3,
+					ragStrategy: 'smart',
+					// Context Information
+					fileName: fileName,
+					language: language,
+					workspacePath: workspacePath,
+					cursorPosition: cursorOffset,
+					// Advanced Options
+					contextWindow: 1500,
+					includeFileContext: true,
+					includeProjectContext: true,
+					contextSources: ['semantic_similarity', 'function_examples', 'file_type_patterns'],
 				}
 			})
 
-			const requestId = this._llmMessageService.sendLLMMessage({
-				messagesType: 'FIMMessage',
-				messages: fimMessages,
-				modelSelection,
-				modelSelectionOptions,
-				overridesOfModel,
-				logging: { loggingName: 'Autocomplete' },
-				onText: () => { }, // unused in FIMMessage
-				// onText: async ({ fullText, newText }) => {
+			return new Promise<string>((resolve, reject) => {
+				this._llmMessageService.sendLLMMessage({
+					messagesType: 'FIMMessage',
+					messages: fimMessages,
+					modelSelection,
+					modelSelectionOptions,
+					overridesOfModel,
+					logging: { loggingName: 'Autocomplete' },
+					knowledgeBaseId: knowledgeBaseId, // Pass knowledge base ID to the service
+					onText: () => { }, // unused in FIMMessage
+					// onText: async ({ fullText, newText }) => {
 
-				// 	newAutocompletion.insertText = fullText
+					// 	newAutocompletion.insertText = fullText
 
-				// 	// count newlines in newText
-				// 	const numNewlines = newText.match(/\n|\r\n/g)?.length || 0
-				// 	newAutocompletion._newlineCount += numNewlines
+					// 	// count newlines in newText
+					// 	const numNewlines = newText.match(/\n|\r\n/g)?.length || 0
+					// 	newAutocompletion._newlineCount += numNewlines
 
-				// 	// if too many newlines, resolve up to last newline
-				// 	if (newAutocompletion._newlineCount > 10) {
-				// 		const lastNewlinePos = fullText.lastIndexOf('\n')
-				// 		newAutocompletion.insertText = fullText.substring(0, lastNewlinePos)
-				// 		resolve(newAutocompletion.insertText)
-				// 		return
-				// 	}
+					// 	// if too many newlines, resolve up to last newline
+					// 	if (newAutocompletion._newlineCount > 10) {
+					// 		const lastNewlinePos = fullText.lastIndexOf('\n')
+					// 		newAutocompletion.insertText = fullText.substring(0, lastNewlinePos)
+					// 		resolve(newAutocompletion.insertText)
+					// 		return
+					// 	}
 
-				// 	// if (!getAutocompletionMatchup({ prefix: this._lastPrefix, autocompletion: newAutocompletion })) {
-				// 	// 	reject('LLM response did not match user\'s text.')
-				// 	// }
-				// },
-				onFinalMessage: ({ fullText }) => {
+					// 	// if (!getAutocompletionMatchup({ prefix: this._lastPrefix, autocompletion: newAutocompletion })) {
+					// 	// 	reject('LLM response did not match user\'s text.')
+					// 	// }
+					// },
+					onFinalMessage: ({ fullText }) => {
 
-					// console.log('____res: ', JSON.stringify(newAutocompletion.insertText))
+						// console.log('____res: ', JSON.stringify(newAutocompletion.insertText))
 
-					newAutocompletion.endTime = Date.now()
-					newAutocompletion.status = 'finished'
-					const [text, _] = extractCodeFromRegular({ text: fullText, recentlyAddedTextLen: 0 })
-					newAutocompletion.insertText = processStartAndEndSpaces(text)
+						newAutocompletion.endTime = Date.now()
+						newAutocompletion.status = 'finished'
+						const [text, _] = extractCodeFromRegular({ text: fullText, recentlyAddedTextLen: 0 })
+						newAutocompletion.insertText = processStartAndEndSpaces(text)
 
-					// handle special case for predicting starting on the next line, add a newline character
-					if (newAutocompletion.type === 'multi-line-start-on-next-line') {
-						newAutocompletion.insertText = _ln + newAutocompletion.insertText
+						// handle special case for predicting starting on the next line, add a newline character
+						if (newAutocompletion.type === 'multi-line-start-on-next-line') {
+							newAutocompletion.insertText = _ln + newAutocompletion.insertText
+						}
+
+						resolve(newAutocompletion.insertText)
+
+					},
+					onError: ({ message }) => {
+						newAutocompletion.endTime = Date.now()
+						newAutocompletion.status = 'error'
+						reject(message)
+					},
+					onAbort: () => { reject('Aborted autocomplete') },
+				}).then(requestId => {
+					newAutocompletion.requestId = requestId
+				})
+
+				// if the request hasnt resolved in TIMEOUT_TIME seconds, reject it
+				setTimeout(() => {
+					if (newAutocompletion.status === 'pending') {
+						reject('Timeout receiving message to LLM.')
 					}
+				}, TIMEOUT_TIME)
 
-					resolve(newAutocompletion.insertText)
-
-				},
-				onError: ({ message }) => {
-					newAutocompletion.endTime = Date.now()
-					newAutocompletion.status = 'error'
-					reject(message)
-				},
-				onAbort: () => { reject('Aborted autocomplete') },
 			})
-			newAutocompletion.requestId = requestId
+		}
 
-			// if the request hasnt resolved in TIMEOUT_TIME seconds, reject it
-			setTimeout(() => {
-				if (newAutocompletion.status === 'pending') {
-					reject('Timeout receiving message to LLM.')
-				}
-			}, TIMEOUT_TIME)
-
-		})
+		newAutocompletion.llmPromise = setupFIMRequest()
 
 
 
@@ -905,7 +943,9 @@ export class AutocompleteService extends Disposable implements IAutocompleteServ
 		@IEditorService private readonly _editorService: IEditorService,
 		@IModelService private readonly _modelService: IModelService,
 		@IVoidSettingsService private readonly _settingsService: IVoidSettingsService,
-		@IConvertToLLMMessageService private readonly _convertToLLMMessageService: IConvertToLLMMessageService
+		@IConvertToLLMMessageService private readonly _convertToLLMMessageService: IConvertToLLMMessageService,
+		@IWorkspaceContextService private readonly _workspaceContextService: IWorkspaceContextService,
+		@IRAGKnowledgeBaseService private readonly _ragKnowledgeBaseService: IRAGKnowledgeBaseService,
 		// @IContextGatheringService private readonly _contextGatheringService: IContextGatheringService,
 	) {
 		super()

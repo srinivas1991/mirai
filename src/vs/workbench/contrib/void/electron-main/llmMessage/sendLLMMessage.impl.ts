@@ -14,7 +14,7 @@ import { Tool as GeminiTool, FunctionDeclaration, GoogleGenAI, ThinkingConfig, S
 import { GoogleAuth } from 'google-auth-library'
 /* eslint-enable */
 
-import { AnthropicLLMChatMessage, GeminiLLMChatMessage, LLMChatMessage, LLMFIMMessage, ModelListParams, OllamaModelResponse, OnError, OnFinalMessage, OnText, RawToolCallObj, RawToolParamsObj } from '../../common/sendLLMMessageTypes.js';
+import { AnthropicLLMChatMessage, GeminiLLMChatMessage, LLMChatMessage, LLMFIMMessage, ModelListParams, OllamaModelResponse, OnError, OnFinalMessage, OnText, RawToolCallObj, RawToolParamsObj, WorkspaceContext } from '../../common/sendLLMMessageTypes.js';
 import { ChatMode, displayInfoOfProviderName, ModelSelectionOptions, OverridesOfModel, ProviderName, SettingsOfProvider } from '../../common/voidSettingsTypes.js';
 import { getSendableReasoningInfo, getModelCapabilities, getProviderCapabilities, defaultProviderSettings, getReservedOutputTokenSpace } from '../../common/modelCapabilities.js';
 import { extractReasoningWrapper, extractXMLToolsWrapper } from './extractGrammar.js';
@@ -42,8 +42,9 @@ type InternalCommonMessageParams = {
 	overridesOfModel: OverridesOfModel | undefined;
 	modelName: string;
 	_setAborter: (aborter: () => void) => void;
-	reportTokenUsage: (usage: any, requestType: 'chat' | 'completion' | 'fim') => Promise<void>;
 	miraiToken: string | null; // 🔐 Mirai Auth access token
+	knowledgeBaseId?: string | null; // 📚 Knowledge base ID for RAG context
+	workspaceContext?: WorkspaceContext | null; // 📁 Workspace context passed separately to backend
 }
 
 type SendChatParams_Internal = InternalCommonMessageParams & {
@@ -279,6 +280,13 @@ const rawToolCallObjOfAnthropicParams = (toolBlock: Anthropic.Messages.ToolUseBl
 const determineProviderFromModel = (modelName: string): string => {
 	const lowerModelName = modelName.toLowerCase()
 
+	// AWS Bedrock models (check before Anthropic/Mistral since Bedrock uses provider prefixes)
+	if (lowerModelName.includes('anthropic.') || lowerModelName.includes('amazon.titan') ||
+		lowerModelName.includes('ai21.') || lowerModelName.includes('cohere.') ||
+		lowerModelName.includes('meta.llama') || lowerModelName.includes('mistral.')) {
+		return 'awsBedrock'
+	}
+
 	// Anthropic models
 	if (lowerModelName.includes('claude')) {
 		return 'anthropic'
@@ -319,8 +327,7 @@ const determineProviderFromModel = (modelName: string): string => {
 }
 
 
-const _sendBackendProxyChat = async ({ messages, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, modelName: modelName_, _setAborter, providerName, chatMode, separateSystemMessage, overridesOfModel, mcpTools, reportTokenUsage, miraiToken }: SendChatParams_Internal) => {
-	// Note: reportTokenUsage is not used - backend proxy tracks token usage itself
+const _sendBackendProxyChat = async ({ messages, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, modelName: modelName_, _setAborter, providerName, chatMode, separateSystemMessage, overridesOfModel, mcpTools, miraiToken, knowledgeBaseId, workspaceContext }: SendChatParams_Internal) => {
 	const thisConfig = settingsOfProvider.backendProxy
 	const endpoint = thisConfig.endpoint || 'http://localhost:3002'
 
@@ -345,10 +352,24 @@ const _sendBackendProxyChat = async ({ messages, onText, onFinalMessage, onError
 		toolsArray = potentialTools
 	}
 
+	// Helper function to extract content from any LLMChatMessage format
+	const extractMessageContent = (message: LLMChatMessage): string => {
+		if ('content' in message) {
+			// Anthropic/OpenAI format
+			return typeof message.content === 'string' ? message.content : ''
+		} else if ('parts' in message) {
+			// Gemini format
+			const textParts = message.parts.filter(part => 'text' in part) as { text: string }[]
+			return textParts.map(part => part.text).join(' ')
+		}
+		return ''
+	}
+
 	// Simple request payload - backend proxy handles all provider mapping
 	const requestPayload = {
+		message: messages.length > 0 ? extractMessageContent(messages[messages.length - 1]) : '', // Extract user message safely
 		messages: messages,  // Send original messages array
-		separateSystemMessage: separateSystemMessage,  // Send system message separately
+		// separateSystemMessage removed - server handles system prompts
 		providerName: actualProviderName,  // Send actual provider name (not "backendProxy")
 		modelName: modelName_,       // Send original model name
 		temperature: 0.7,
@@ -357,9 +378,12 @@ const _sendBackendProxyChat = async ({ messages, onText, onFinalMessage, onError
 		tools: toolsArray,
 		chatMode: chatMode,
 		mcpTools: mcpTools,
+		orchestrate: true,
 		additionalOpenAIPayload: additionalOpenAIPayload,
-		modelSelectionOptions: modelSelectionOptions,  // ✅ ADDED: For reasoning settings
-		overridesOfModel: overridesOfModel,  // ✅ ADDED: For custom model configuration
+		modelSelectionOptions: modelSelectionOptions,  // For reasoning settings
+		overridesOfModel: overridesOfModel,  // For custom model configuration
+		knowledgeBaseId: knowledgeBaseId,  // 📚 For RAG context
+		workspaceContext: workspaceContext,  // 📁 Workspace context as request parameter
 	}
 	let fullTextSoFar = ''
 	let fullReasoningSoFar = ''
@@ -386,7 +410,7 @@ const _sendBackendProxyChat = async ({ messages, onText, onFinalMessage, onError
 			headers['Authorization'] = `Bearer ${authToken}`
 		}
 
-		const response = await fetch(`${endpoint}/v1/chat/completions`, {
+		const response = await fetch(`${endpoint}/api/v1/langchain/mirai`, {
 			method: 'POST',
 			headers: headers,
 			body: JSON.stringify(requestPayload),
@@ -506,9 +530,9 @@ const _sendBackendProxyChat = async ({ messages, onText, onFinalMessage, onError
 	}
 }
 
-// Simplified FIM implementation - Backend proxy handles all model selection and mapping
+// Enhanced FIM implementation with RAG support - Backend proxy handles all model selection and mapping
 const _sendBackendProxyFIM = async (params: SendFIMParams_Internal) => {
-	const { messages: { prefix, suffix, stopTokens }, onFinalMessage, onError, settingsOfProvider, _setAborter, providerName, modelName: modelName_, miraiToken } = params
+	const { messages, onFinalMessage, onError, settingsOfProvider, _setAborter, providerName, modelName: modelName_, miraiToken, knowledgeBaseId } = params
 
 	const thisConfig = settingsOfProvider.backendProxy
 	const endpoint = thisConfig.endpoint || 'http://localhost:3002'
@@ -518,17 +542,58 @@ const _sendBackendProxyFIM = async (params: SendFIMParams_Internal) => {
 		? determineProviderFromModel(modelName_)
 		: providerName
 
-	// Simple request payload - backend proxy handles ALL provider and model mapping
-	const requestPayload = {
-		prefix: prefix,
-		suffix: suffix,
-		stopTokens: stopTokens,
+	// Enhanced request payload with RAG and context support
+	const requestPayload: any = {
+		prefix: messages.prefix,
+		suffix: messages.suffix,
+		stopTokens: messages.stopTokens,
 		max_tokens: 300,
 		temperature: 0.7,
 		providerName: actualProviderName,  // Send actual provider name (e.g. "mistral", "openAI")
 		modelName: modelName_              // Send original model name (e.g. "codestral-latest")
 	}
 
+	// Add RAG enhancement fields if available
+	if (messages.useRAG !== undefined) {
+		requestPayload.useRAG = messages.useRAG
+	}
+	if (messages.knowledgeBaseId || knowledgeBaseId) {
+		requestPayload.knowledgeBaseId = messages.knowledgeBaseId || knowledgeBaseId
+	}
+	if (messages.retrievalK !== undefined) {
+		requestPayload.retrievalK = messages.retrievalK
+	}
+	if (messages.ragStrategy) {
+		requestPayload.ragStrategy = messages.ragStrategy
+	}
+
+	// Add context information if available
+	if (messages.fileName) {
+		requestPayload.fileName = messages.fileName
+	}
+	if (messages.language) {
+		requestPayload.language = messages.language
+	}
+	if (messages.workspacePath) {
+		requestPayload.workspacePath = messages.workspacePath
+	}
+	if (messages.cursorPosition !== undefined) {
+		requestPayload.cursorPosition = messages.cursorPosition
+	}
+
+	// Add advanced options if available
+	if (messages.contextWindow !== undefined) {
+		requestPayload.contextWindow = messages.contextWindow
+	}
+	if (messages.includeFileContext !== undefined) {
+		requestPayload.includeFileContext = messages.includeFileContext
+	}
+	if (messages.includeProjectContext !== undefined) {
+		requestPayload.includeProjectContext = messages.includeProjectContext
+	}
+	if (messages.contextSources) {
+		requestPayload.contextSources = messages.contextSources
+	}
 
 	let abortController: AbortController | null = null
 
@@ -544,7 +609,14 @@ const _sendBackendProxyFIM = async (params: SendFIMParams_Internal) => {
 			headers['Authorization'] = `Bearer ${authToken}`
 		}
 
-		const response = await fetch(`${endpoint}/v1/fim/completions`, {
+		console.log('🎯 [FIM] Sending enhanced request with RAG:', {
+			useRAG: requestPayload.useRAG,
+			knowledgeBaseId: requestPayload.knowledgeBaseId,
+			fileName: requestPayload.fileName,
+			language: requestPayload.language
+		})
+
+		const response = await fetch(`${endpoint}/api/v1/fim/completions`, {
 			method: 'POST',
 			headers: headers,
 			body: JSON.stringify(requestPayload),
@@ -557,15 +629,33 @@ const _sendBackendProxyFIM = async (params: SendFIMParams_Internal) => {
 		}
 
 		const responseData = await response.json()
-		const fullText = responseData.choices[0]?.text || ''
+		const fullText = responseData.choices?.[0]?.text || ''
+
+		// Log RAG metadata if available
+		if (responseData.rag_metadata) {
+			console.log('📚 [FIM] RAG metadata:', {
+				used: responseData.rag_metadata.used,
+				documents_retrieved: responseData.rag_metadata.documents_retrieved,
+				context_length: responseData.rag_metadata.context_length,
+				confidence: responseData.rag_metadata.smart_analysis?.confidence
+			})
+		}
+
+		// Log token usage if available
+		const tokenUsage = responseData.usage ? {
+			prompt_tokens: responseData.usage.prompt_tokens,
+			completion_tokens: responseData.usage.completion_tokens,
+			total_tokens: responseData.usage.total_tokens
+		} : undefined
 
 		onFinalMessage({
 			fullText: fullText,
 			fullReasoning: '',
-			anthropicReasoning: null
+			anthropicReasoning: null,
+			tokenUsage: tokenUsage
 		})
 
-	} catch (error) {
+	} catch (error: any) {
 		if (error.name === 'AbortError') return
 		onError({ message: `Backend proxy FIM error: ${error.message}`, fullError: error })
 	}
@@ -574,7 +664,7 @@ const _sendBackendProxyFIM = async (params: SendFIMParams_Internal) => {
 // ------------ OPENAI-COMPATIBLE ------------
 
 
-const _sendOpenAICompatibleChat = async ({ messages, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, modelName: modelName_, _setAborter, providerName, chatMode, separateSystemMessage, overridesOfModel, mcpTools, reportTokenUsage }: SendChatParams_Internal) => {
+const _sendOpenAICompatibleChat = async ({ messages, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, modelName: modelName_, _setAborter, providerName, chatMode, separateSystemMessage, overridesOfModel, mcpTools }: SendChatParams_Internal) => {
 	const {
 		modelName,
 		specialToolFormat,
@@ -641,11 +731,9 @@ const _sendOpenAICompatibleChat = async ({ messages, onText, onFinalMessage, onE
 		.create(options)
 		.then(async response => {
 			_setAborter(() => response.controller.abort())
-			let lastChunk: any = null;
 
 			// when receive text
 			for await (const chunk of response) {
-				lastChunk = chunk; // Keep track of the last chunk for usage data
 
 				// message
 				const newText = chunk.choices[0]?.delta?.content ?? ''
@@ -677,15 +765,6 @@ const _sendOpenAICompatibleChat = async ({ messages, onText, onFinalMessage, onE
 					toolCall: !toolName ? undefined : { name: toolName, rawParams: {}, isDone: false, doneParams: [], id: toolId },
 				})
 
-			}
-
-			// Report token usage if available in the last chunk
-			console.log('🔍 OpenAI stream completed:', { hasUsage: !!lastChunk?.usage, lastChunk });
-			if (lastChunk?.usage) {
-				console.log('📊 OpenAI response usage:', lastChunk.usage);
-				reportTokenUsage(lastChunk.usage, 'chat');
-			} else {
-				console.warn('⚠️ OpenAI response has no usage data');
 			}
 
 			// on final
@@ -773,7 +852,7 @@ const anthropicTools = (chatMode: ChatMode | null, mcpTools: InternalToolInfo[] 
 
 
 // ------------ ANTHROPIC ------------
-const sendAnthropicChat = async ({ messages, providerName, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, overridesOfModel, modelName: modelName_, _setAborter, separateSystemMessage, chatMode, mcpTools, reportTokenUsage }: SendChatParams_Internal) => {
+const sendAnthropicChat = async ({ messages, providerName, onText, onFinalMessage, onError, settingsOfProvider, modelSelectionOptions, overridesOfModel, modelName: modelName_, _setAborter, separateSystemMessage, chatMode, mcpTools }: SendChatParams_Internal) => {
 	const {
 		modelName,
 		specialToolFormat,
@@ -885,15 +964,6 @@ const sendAnthropicChat = async ({ messages, providerName, onText, onFinalMessag
 		// console.log('TOOLS!!!!!!', JSON.stringify(response, null, 2))
 		const toolCall = tools[0] && rawToolCallObjOfAnthropicParams(tools[0])
 		const toolCallObj = toolCall ? { toolCall } : {}
-
-		// Report token usage if available
-		console.log('🔍 Anthropic finalMessage event:', { hasUsage: !!response.usage, response: response });
-		if (response.usage) {
-			console.log('📊 Anthropic response usage:', response.usage);
-			reportTokenUsage(response.usage, 'chat');
-		} else {
-			console.warn('⚠️ Anthropic response has no usage data');
-		}
 
 		onFinalMessage({ fullText, fullReasoning, anthropicReasoning, ...toolCallObj })
 	})
@@ -1055,7 +1125,6 @@ const sendGeminiChat = async ({
 	modelSelectionOptions,
 	chatMode,
 	mcpTools,
-	reportTokenUsage,
 }: SendChatParams_Internal) => {
 
 	if (providerName !== 'gemini') throw new Error(`Sending Gemini chat, but provider was ${providerName}`)
@@ -1150,15 +1219,6 @@ const sendGeminiChat = async ({
 				if (!toolId) toolId = generateUuid() // ids are empty, but other providers might expect an id
 				const toolCall = rawToolCallObjOfParamsStr(toolName, toolParamsStr, toolId)
 				const toolCallObj = toolCall ? { toolCall } : {}
-
-				// Report token usage for Gemini (estimated based on content length)
-				console.log('📊 Gemini response completed, estimating token usage');
-				const estimatedUsage = {
-					promptTokenCount: Math.ceil(messages.join(' ').length / 4), // rough estimate
-					candidatesTokenCount: Math.ceil(fullTextSoFar.length / 4), // rough estimate
-					totalTokenCount: Math.ceil((messages.join(' ').length + fullTextSoFar.length) / 4)
-				};
-				reportTokenUsage(estimatedUsage, 'chat');
 
 				onFinalMessage({ fullText: fullTextSoFar, fullReasoning: fullReasoningSoFar, anthropicReasoning: null, ...toolCallObj });
 			}

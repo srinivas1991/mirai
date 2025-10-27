@@ -6,6 +6,10 @@ import { JiraChatService } from './services/jiraChatService';
 import { JiraOAuthService } from './services/jiraOAuthService';
 import { GitService } from './services/gitService';
 import { JiraRepoDiscoveryService } from './services/jiraRepoDiscoveryService';
+import { JiraDesignService } from './services/jiraDesignService';
+import { JiraDesignServiceMCP } from './services/jiraDesignServiceMCP';
+import { JiraSprintServiceMCP } from './services/jiraSprintServiceMCP';
+import { ConfluenceApiService } from './services/confluenceApiService';
 
 export function activate(context: vscode.ExtensionContext) {
 	console.log('🚀 Mirai Jira extension is now active! - BUILD VERSION: 2024-09-24-22:10');
@@ -17,6 +21,10 @@ export function activate(context: vscode.ExtensionContext) {
 	const jiraApi = new JiraApiService();
 	const jiraChatService = new JiraChatService(jiraApi);
 	const jiraRepoDiscovery = new JiraRepoDiscoveryService(jiraApi);
+	const confluenceApi = new ConfluenceApiService();
+	const jiraDesignService = new JiraDesignService(jiraApi, confluenceApi);
+	const jiraDesignServiceMCP = new JiraDesignServiceMCP(jiraApi);
+	const jiraSprintServiceMCP = new JiraSprintServiceMCP(jiraApi);
 
 	// Initialize providers
 	const jiraIssueProvider = new JiraIssueProvider(jiraApi);
@@ -575,6 +583,24 @@ export function activate(context: vscode.ExtensionContext) {
 			}
 		}),
 
+		// 🏃 Analyze Sprint with MCP (Enhanced with Confluence Context)
+		vscode.commands.registerCommand('mirai-jira.analyzeSpecificSprint.mcp', async (sprintItem: any) => {
+			console.log('🏃 [SprintAnalysis-MCP] Executing MCP-enhanced sprint analysis with:', sprintItem);
+			try {
+				if (sprintItem && sprintItem.sprintId && sprintItem.sprintName) {
+					console.log(`🏃 [SprintServiceMCP] Analyzing sprint with MCP: ${sprintItem.sprintName} (ID: ${sprintItem.sprintId})`);
+					await jiraSprintServiceMCP.analyzeSprintWithMCP(sprintItem.sprintId, sprintItem.sprintName);
+					console.log('🏃 [SprintServiceMCP] MCP-enhanced sprint analysis completed successfully');
+				} else {
+					console.error('🏃 [SprintServiceMCP] Invalid sprint item:', sprintItem);
+					vscode.window.showErrorMessage('Invalid sprint selected for MCP analysis');
+				}
+			} catch (error) {
+				console.error('🏃 [SprintServiceMCP] MCP sprint analysis failed:', error);
+				vscode.window.showErrorMessage(`MCP sprint analysis failed: ${error}`);
+			}
+		}),
+
 		vscode.commands.registerCommand('mirai-connections.openConnectionsView', async () => {
 			await vscode.commands.executeCommand('mirai-connections-view.focus');
 		}),
@@ -672,6 +698,119 @@ export function activate(context: vscode.ExtensionContext) {
 
 			console.log(`🔍 [RepoDiscovery] Starting discovery for ticket: ${issueKey}`);
 			await jiraRepoDiscovery.discoverReposForTicket(issueKey);
+		}),
+
+		// 🎨 Design with AI (AI-Powered Design Document Generation)
+		vscode.commands.registerCommand('mirai-jira.designWithAI', async (treeItem?: any) => {
+			console.log('🎨 [DesignWithAI] Command triggered with treeItem:', treeItem);
+			let issueKey: string;
+
+			// If called from tree view context menu, extract issue key from tree item
+			if (treeItem && treeItem.issue && treeItem.issue.key) {
+				issueKey = treeItem.issue.key;
+			} else if (treeItem && treeItem.story && treeItem.story.key) {
+				// Handle story items
+				issueKey = treeItem.story.key;
+			} else if (treeItem && treeItem.subtask && treeItem.subtask.key) {
+				// Handle subtask items
+				issueKey = treeItem.subtask.key;
+			} else if (treeItem && typeof treeItem === 'string') {
+				// If called directly with issue key
+				issueKey = treeItem;
+			} else {
+				// If no issue key provided, prompt for one
+				const inputKey = await vscode.window.showInputBox({
+					prompt: 'Enter a Jira issue key to generate design document',
+					placeHolder: 'e.g., PROJ-123, TEAM-456',
+					validateInput: (value) => {
+						if (!value) {
+							return 'Issue key is required';
+						}
+						if (!value.match(/^[A-Z]+-\d+$/i)) {
+							return 'Invalid issue key format. Expected format: PROJ-123';
+						}
+						return undefined;
+					}
+				});
+
+				if (!inputKey) {
+					return;
+				}
+				issueKey = inputKey.toUpperCase();
+			}
+
+			console.log(`🎨 [DesignService] Starting design generation for ticket: ${issueKey}`);
+			await jiraDesignService.generateDesignWithAI(issueKey);
+		}),
+
+		// 🎨 Design with AI (MCP) - Using Atlassian MCP Server
+		vscode.commands.registerCommand('mirai-jira.designWithAI.mcp', async (treeItem?: any) => {
+			console.log('🎨 [DesignWithAI-MCP] Command triggered with treeItem:', treeItem);
+			let issueKey: string;
+
+			// If called from tree view context menu, extract issue key from tree item
+			if (treeItem && treeItem.issue && treeItem.issue.key) {
+				issueKey = treeItem.issue.key;
+			} else if (treeItem && treeItem.story && treeItem.story.key) {
+				// Handle story items
+				issueKey = treeItem.story.key;
+			} else if (treeItem && treeItem.subtask && treeItem.subtask.key) {
+				// Handle subtask items
+				issueKey = treeItem.subtask.key;
+			} else if (treeItem && typeof treeItem === 'string') {
+				// If called directly with issue key
+				issueKey = treeItem;
+			} else {
+				// If no issue key provided, prompt for one
+				const inputKey = await vscode.window.showInputBox({
+					prompt: 'Enter a Jira issue key to generate design document (MCP)',
+					placeHolder: 'e.g., PROJ-123, TEAM-456',
+					validateInput: (value) => {
+						if (!value) {
+							return 'Issue key is required';
+						}
+						if (!value.match(/^[A-Z]+-\d+$/i)) {
+							return 'Invalid issue key format. Expected format: PROJ-123';
+						}
+						return undefined;
+					}
+				});
+
+				if (!inputKey) {
+					return;
+				}
+				issueKey = inputKey.toUpperCase();
+			}
+
+			console.log(`🎨 [DesignServiceMCP] Starting MCP-based design generation for ticket: ${issueKey}`);
+			await jiraDesignServiceMCP.generateDesignWithAI(issueKey);
+		}),
+
+		// 🔍 Debug: List Available MCP Tools
+		vscode.commands.registerCommand('mirai-jira.listMCPTools', async () => {
+			try {
+				console.log('🔍 [Debug] Listing available MCP tools...');
+
+				// Try to get MCP server list
+				const mcpServers = await vscode.commands.executeCommand('workbench.mcp.listServer');
+				console.log('🔍 [Debug] MCP Servers:', mcpServers);
+
+				// Try to get available tools
+				const availableTools = await vscode.commands.executeCommand('workbench.action.chat.listTools');
+				console.log('🔍 [Debug] Available Tools:', availableTools);
+
+				vscode.window.showInformationMessage(
+					`Found ${Array.isArray(availableTools) ? availableTools.length : 0} MCP tools. Check console for details.`,
+					'Open Console'
+				).then(action => {
+					if (action === 'Open Console') {
+						vscode.commands.executeCommand('workbench.action.toggleDevTools');
+					}
+				});
+			} catch (error) {
+				console.error('❌ [Debug] Failed to list MCP tools:', error);
+				vscode.window.showErrorMessage(`Failed to list MCP tools: ${error}`);
+			}
 		})
 	];
 

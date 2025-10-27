@@ -13,6 +13,7 @@ This extension supports OAuth authentication with Jira, but requires system-leve
    - **Description**: Jira integration for Mirai Editor
 4. Add permissions:
    - **Jira API**: `read:jira-user`, `read:jira-work`, `write:jira-work`
+   - **Confluence API**: `read:confluence-content.all`, `write:confluence-content`, `read:user:confluence`
 5. Set the **Callback URL** to: `mirai://mirai.mirai-jira/oauth-callback`
    - Note: This URI is automatically adjusted based on your system configuration
 6. Save your app and note down the **Client ID** and **Client Secret**
@@ -84,14 +85,19 @@ This OAuth implementation is designed for **Jira Cloud** only. For Jira Server/D
 - **"Token exchange failed"**: Verify your Client ID and Secret are correct
 - **"Redirect URI mismatch"**: Ensure your Atlassian app's callback URL exactly matches `mirai://mirai.mirai-jira/oauth-callback`
 - **"No accessible resources"**: Make sure the user has access to at least one Jira Cloud instance
-- **Scope errors**: Ensure your app has the required permissions: `read:jira-user`, `read:jira-work`, `write:jira-work`
+- **Scope errors**: Ensure your app has the required permissions: `read:jira-user`, `read:jira-work`, `write:jira-work`, `read:confluence-content.all`, `write:confluence-content`, `read:user:confluence`
 
 ## Required Permissions
 
-Your Atlassian app needs these scopes:
+Your Atlassian app needs these scopes for full functionality:
 - `read:jira-user` - Read user profile information
 - `read:jira-work` - Read issues, projects, and other work items
 - `write:jira-work` - Create and update issues
+- `read:user:confluence` - Read Confluence user information (required for /users/current endpoint)
+- `read:confluence-content.all` - Read all Confluence content (pages, blogs, comments, attachments)
+- `write:confluence-content` - Create and update Confluence content
+
+**Important**: The `read:confluence-content.all` scope provides broad access needed for search functionality across all content types. This works with both API v1 and v2.
 
 ## Testing OAuth Flow
 

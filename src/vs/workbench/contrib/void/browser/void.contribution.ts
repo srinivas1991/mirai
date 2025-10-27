@@ -40,6 +40,9 @@ import './terminalToolService.js'
 // register Thread History
 import './chatThreadService.js'
 
+// register AI Integration Service
+import './aiIntegrationService.js'
+
 // ping
 import './metricsPollService.js'
 

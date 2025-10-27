@@ -14,6 +14,7 @@ import './browser/workbench.contribution.js';
 
 //#region --- Void
 import './contrib/void/browser/void.contribution.js'; // Void added this
+import './contrib/void/browser/aiActions.js'; // AI actions integrated into existing Chat
 //#endregion
 
 //#region --- workbench actions
@@ -125,6 +126,14 @@ import './services/userActivity/common/userActivityService.js';
 import './services/userActivity/browser/userActivityBrowser.js';
 import './services/editor/browser/editorPaneService.js';
 import './services/editor/common/customEditorLabelService.js';
+
+// AI Services - Step 1: Re-enabling AI services
+import './services/aiIndex/browser/aiIndex.contribution.js';
+import './services/aiEngine/browser/aiEngine.contribution.js';
+import './services/aiTools/browser/aiTools.contribution.js'; // NEW: AI Tools Registry Service
+import './services/vectorDb/browser/vectorDb.contribution.js'; // NEW: Vector Database Service
+import './services/aiEmbeddingVector/browser/aiEmbeddingVector.contribution.js'; // NEW: Built-in Embedding Provider
+// AI Panel Service removed - using existing Chat thread service
 
 import { InstantiationType, registerSingleton } from '../platform/instantiation/common/extensions.js';
 import { GlobalExtensionEnablementService } from '../platform/extensionManagement/common/extensionEnablementService.js';

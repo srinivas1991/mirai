@@ -289,6 +289,9 @@ export class ExplorerView extends ViewPane implements IExplorerView {
 
 	protected override layoutBody(height: number, width: number): void {
 		super.layoutBody(height, width);
+		if (this.treeContainer) {
+			this.treeContainer.style.height = `${height}px`;
+		}
 		this.tree.layout(height, width);
 	}
 

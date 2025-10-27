@@ -20,6 +20,9 @@ import { MAX_CHILDREN_URIs_PAGE, MAX_FILE_CHARS_PAGE, MAX_TERMINAL_BG_COMMAND_TI
 import { IVoidSettingsService } from '../common/voidSettingsService.js'
 import { generateUuid } from '../../../../base/common/uuid.js'
 import { IWorkspaceEditingService } from '../../../services/workspaces/common/workspaceEditing.js'
+import { IRAGKnowledgeBaseService } from './ragKnowledgeBaseService.js'
+import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js'
+import { IGlobalAuthService } from '../common/globalAuthService.js'
 import { dirname } from '../../../../base/common/resources.js'
 
 
@@ -39,6 +42,9 @@ const validateStr = (argName: string, value: unknown) => {
 	return value
 }
 
+
+// Helper function to resolve URIs - will be set in constructor
+let resolveURIHelper: ((uriStr: string) => URI) | null = null;
 
 // We are NOT checking to make sure in workspace
 const validateURI = (uriStr: unknown) => {
@@ -63,7 +69,11 @@ const validateURI = (uriStr: unknown) => {
 		}
 	} else {
 		// No scheme present, treat as file path
-		// This handles regular file paths like /home/user/file.txt or C:\Users\file.txt
+		// Use the helper if available (will resolve relative paths correctly)
+		if (resolveURIHelper) {
+			return resolveURIHelper(uriStr)
+		}
+		// Fallback: treat as absolute file path
 		const uri = URI.file(uriStr)
 		return uri
 	}
@@ -156,8 +166,45 @@ export class ToolsService implements IToolsService {
 		@IMarkerService private readonly markerService: IMarkerService,
 		@IVoidSettingsService private readonly voidSettingsService: IVoidSettingsService,
 		@IWorkspaceEditingService private readonly workspaceEditingService: IWorkspaceEditingService,
+		@IRAGKnowledgeBaseService private readonly ragKnowledgeBaseService: IRAGKnowledgeBaseService,
+		@IMainProcessService private readonly mainProcessService: IMainProcessService,
+		@IGlobalAuthService private readonly globalAuthService: IGlobalAuthService,
 	) {
 		const queryBuilder = instantiationService.createInstance(QueryBuilder);
+
+		// Set up the URI resolver helper to handle relative paths
+		resolveURIHelper = (uriStr: string) => {
+			// Normalize the path
+			let normalizedPath = uriStr.trim();
+
+			// Handle "." and "./" which both mean "current directory" (workspace directory)
+			if (normalizedPath === '.' || normalizedPath === './') {
+				const workspaceCwd = this.workspaceContextService.getWorkspace().folders[0]?.uri;
+				if (workspaceCwd) {
+					return workspaceCwd;
+				}
+				// No workspace, this shouldn't happen but fallback to URI.file
+				return URI.file(normalizedPath);
+			}
+
+			// Remove trailing slashes for consistency
+			normalizedPath = normalizedPath.replace(/[\/\\]+$/, '');
+
+			// Check if it's an absolute path
+			const isAbsolutePath = normalizedPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(normalizedPath) || normalizedPath.startsWith('\\\\');
+			if (isAbsolutePath) {
+				return URI.file(normalizedPath);
+			}
+
+			// Relative path - resolve relative to workspace directory
+			const workspaceCwd = this.workspaceContextService.getWorkspace().folders[0]?.uri;
+			if (workspaceCwd) {
+				return URI.joinPath(workspaceCwd, normalizedPath);
+			}
+
+			// No workspace, treat as absolute path (will likely fail, but at least we tried)
+			return URI.file(normalizedPath);
+		};
 
 		this.validateParams = {
 			read_file: (params: RawToolParamsObj) => {
@@ -231,6 +278,13 @@ export class ToolsService implements IToolsService {
 				} = params
 				const uri = validateURI(uriUnknown)
 				return { uri }
+			},
+
+			search_knowledge_base: (params: RawToolParamsObj) => {
+				const { query: queryUnknown, page_number: pageNumberUnknown } = params
+				const query = validateStr('query', queryUnknown)
+				const pageNumber = validatePageNum(pageNumberUnknown)
+				return { query, pageNumber }
 			},
 
 			// ---
@@ -328,8 +382,13 @@ export class ToolsService implements IToolsService {
 			},
 
 			get_dir_tree: async ({ uri }) => {
-				const str = await this.directoryStrService.getDirectoryStrTool(uri)
-				return { result: { str } }
+				// If no URI provided, use the workspace root
+				const targetUri = uri || (this.workspaceContextService.getWorkspace().folders[0]?.uri);
+				if (!targetUri) {
+					throw new Error('No workspace folder available and no URI provided');
+				}
+				const str = await this.directoryStrService.getDirectoryStrTool(targetUri);
+				return { result: { str } };
 			},
 
 			search_pathnames_only: async ({ query: queryStr, includePattern, pageNumber }) => {
@@ -395,6 +454,73 @@ export class ToolsService implements IToolsService {
 				await timeout(1000)
 				const { lintErrors } = this._getLintErrors(uri)
 				return { result: { lintErrors } }
+			},
+
+			search_knowledge_base: async ({ query, pageNumber }) => {
+				const channel = this.mainProcessService.getChannel('void-channel-llmMessage');
+				const miraiToken = this.globalAuthService.getMiraiToken();
+
+				if (!miraiToken) {
+					throw new Error('No Mirai token available. Please authenticate first.');
+				}
+
+				// Get the current workspace to find the knowledge base
+				const workspaceFolders = this.workspaceContextService.getWorkspace().folders;
+				if (workspaceFolders.length === 0) {
+					throw new Error('No workspace folder available. Please open a workspace first.');
+				}
+
+				const workspaceUri = workspaceFolders[0].uri;
+				const knowledgeBaseId = await this.ragKnowledgeBaseService.getKnowledgeBaseForWorkspace(workspaceUri);
+
+				if (!knowledgeBaseId) {
+					throw new Error('No knowledge base found for this workspace.');
+				}
+
+				const backendEndpoint = 'http://localhost:5173'; // TODO: Make this configurable
+
+				try {
+					const response = await channel.call('ragQuery', {
+						query,
+						knowledgeBaseId,
+						backendEndpoint,
+						miraiToken
+					}) as {
+						success?: boolean;
+						answer?: string;
+						retrievedCount?: number;
+						responseTimeMs?: number;
+					} | undefined;
+
+					if (!response || !response.success) {
+						throw new Error('Failed to query knowledge base - invalid response structure');
+					}
+
+					// Get the answer directly from response
+					let results = response.answer || 'No results found.';
+
+					// Add metadata footer if available
+					const metadata: string[] = [];
+					if (response.retrievedCount !== undefined) {
+						metadata.push(`🔍 ${response.retrievedCount} chunks retrieved`);
+					}
+					if (response.responseTimeMs !== undefined) {
+						metadata.push(`⏱️ ${response.responseTimeMs}ms`);
+					}
+					if (metadata.length > 0) {
+						results += `\n\n---\n\n*${metadata.join(' | ')}*`;
+					}
+
+					// Paginate if needed
+					const fromIdx = MAX_FILE_CHARS_PAGE * (pageNumber - 1);
+					const toIdx = MAX_FILE_CHARS_PAGE * pageNumber - 1;
+					const paginatedResults = results.slice(fromIdx, toIdx + 1);
+					const hasNextPage = (results.length - 1) - toIdx >= 1;
+
+					return { result: { results: paginatedResults, hasNextPage } };
+				} catch (error) {
+					throw new Error(`Failed to query knowledge base: ${error}`);
+				}
 			},
 
 			// ---
@@ -519,6 +645,9 @@ export class ToolsService implements IToolsService {
 					stringifyLintErrors(result.lintErrors)
 					: 'No lint errors found.'
 			},
+			search_knowledge_base: (params, result) => {
+				return `Knowledge Base Search Results for: "${params.query}"\n\n${result.results}${nextPageStr(result.hasNextPage)}`
+			},
 			// ---
 			create_file_or_folder: (params, result) => {
 				return `URI ${params.uri.fsPath} successfully created.`
@@ -615,8 +744,23 @@ export class ToolsService implements IToolsService {
 			return false
 		}
 
-		// Add if workspace is empty OR if this is a new folder not covered by existing workspace folders
-		return true
+		// Get current workspace state
+		const workspace = this.workspaceContextService.getWorkspace()
+
+		// Only auto-add folders if:
+		// 1. The workspace is completely empty (no folders at all), OR
+		// 2. The workspace has no configuration file (not a saved .code-workspace)
+		const hasNoFolders = workspace.folders.length === 0
+		const hasNoWorkspaceFile = !workspace.configuration
+
+		// Don't auto-add to saved workspaces to preserve workspace integrity
+		if (workspace.configuration) {
+			console.log(`Not auto-adding folder to saved workspace: ${workspace.configuration.fsPath}`)
+			return false
+		}
+
+		// Only add if workspace is truly empty
+		return hasNoFolders && hasNoWorkspaceFile
 	}
 
 	/**

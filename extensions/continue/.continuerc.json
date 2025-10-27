@@ -1,0 +1,85 @@
+{
+  "mcpServers": {},
+  "models": [
+    {
+      "title": "Mirai Backend",
+      "provider": "openai",
+      "model": "gpt-4o",
+      "apiBase": "http://localhost:5173/api/v1",
+      "apiKey": "void-local-key"
+    }
+  ],
+  "tabAutocompleteModel": {
+    "title": "Tab Autocomplete",
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "apiBase": "http://localhost:3000/api/v1",
+    "apiKey": "void-local-key"
+  },
+  "embeddingsProvider": {
+    "provider": "openai",
+    "model": "text-embedding-3-small",
+    "apiBase": "http://localhost:3000/api/v1",
+    "apiKey": "void-local-key"
+  },
+  "reranker": {
+    "name": "void-reranker"
+  },
+  "slashCommands": [
+    {
+      "name": "edit",
+      "description": "Edit selected code"
+    },
+    {
+      "name": "comment",
+      "description": "Write comments for the code"
+    },
+    {
+      "name": "share",
+      "description": "Download and share this session"
+    },
+    {
+      "name": "cmd",
+      "description": "Generate a shell command"
+    }
+  ],
+  "customCommands": [
+    {
+      "name": "test",
+      "description": "Write unit tests for highlighted code",
+      "prompt": "Write a comprehensive set of unit tests for the selected code. Follow testing best practices and ensure edge cases are covered."
+    }
+  ],
+  "contextProviders": [
+    {
+      "name": "code",
+      "params": {}
+    },
+    {
+      "name": "docs",
+      "params": {}
+    },
+    {
+      "name": "diff",
+      "params": {}
+    },
+    {
+      "name": "terminal",
+      "params": {}
+    },
+    {
+      "name": "problems",
+      "params": {}
+    },
+    {
+      "name": "folder",
+      "params": {}
+    },
+    {
+      "name": "codebase",
+      "params": {}
+    }
+  ],
+  "allowAnonymousTelemetry": false,
+  "docs": []
+}

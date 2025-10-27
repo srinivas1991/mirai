@@ -154,7 +154,7 @@ export type InternalToolInfo = {
 
 
 const uriParam = (object: string) => ({
-	uri: { description: `The FULL path to the ${object}.` }
+	uri: { description: `The path to the ${object}. Can be an absolute path or a relative path (relative paths are resolved relative to the workspace directory).` }
 })
 
 const paginationParam = {
@@ -165,7 +165,7 @@ const paginationParam = {
 
 const terminalDescHelper = `You can use this tool to run any command: sed, grep, etc. Do not edit any files with this tool; use edit_file instead. When working with git and other tools that open an editor (e.g. git diff), you should pipe to cat to get all results and not get stuck in vim.`
 
-const cwdHelper = 'Optional. The directory in which to run the command. Defaults to the first workspace folder.'
+const cwdHelper = 'Optional. The directory in which to run the command. If not specified (or set to null), defaults to the user\'s workspace directory (first workspace folder) if a workspace is open, or the user\'s home directory if no workspace is open. You can specify a relative path (e.g., "subfolder" or "./subfolder") which will be resolved relative to the workspace directory. To use the workspace directory itself, simply omit this parameter or pass null. For new projects in a workspace, always use the workspace directory unless the user specifically requests a different location.'
 
 export type SnakeCase<S extends string> =
 	// exact acronym URI
@@ -206,9 +206,9 @@ export const builtinTools: {
 
 	ls_dir: {
 		name: 'ls_dir',
-		description: `Lists all files and folders in the given URI.`,
+		description: `Lists all files and folders in the given directory.`,
 		params: {
-			uri: { description: `Optional. The FULL path to the ${'folder'}. Leave this as empty or "" to search all folders.` },
+			uri: { description: `The path to the folder. Can be an absolute path or a relative path (relative paths are resolved relative to the workspace directory). To list the workspace directory itself, use "." or omit the trailing slash.` },
 			...paginationParam,
 		},
 	},
@@ -267,11 +267,20 @@ export const builtinTools: {
 		},
 	},
 
+	search_knowledge_base: {
+		name: 'search_knowledge_base',
+		description: `Search the RAG knowledge base for information about the codebase, APIs, documentation, or any other context stored in the knowledge base. This is particularly useful when you need to understand existing code, find API usage examples, or retrieve documentation.`,
+		params: {
+			query: { description: 'The natural language query to search for in the knowledge base. Be specific and descriptive.' },
+			...paginationParam,
+		},
+	},
+
 	// --- editing (create/delete) ---
 
 	create_file_or_folder: {
 		name: 'create_file_or_folder',
-		description: `Create a file or folder at the given path. To create a folder, the path MUST end with a trailing slash.`,
+		description: `Create a file or folder at the given path. To create a folder, the path MUST end with a trailing slash. When creating new projects and a workspace is open, use relative paths within the workspace directory (e.g., "my-app/package.json" not "/my-app/package.json"). If no workspace is open, relative paths will be created in the user's home directory, or you can use absolute paths.`,
 		params: {
 			...uriParam('file or folder'),
 		},
@@ -425,38 +434,55 @@ const systemToolsXMLPrompt = (chatMode: ChatMode, mcpTools: InternalToolInfo[] |
 // ======================================================== chat (normal, gather, agent) ========================================================
 
 
-export const chat_systemMessage = ({ workspaceFolders, openedURIs, activeURI, persistentTerminalIDs, directoryStr, chatMode: mode, mcpTools, includeXMLToolDefinitions }: { workspaceFolders: string[], directoryStr: string, openedURIs: string[], activeURI: string | undefined, persistentTerminalIDs: string[], chatMode: ChatMode, mcpTools: InternalToolInfo[] | undefined, includeXMLToolDefinitions: boolean }) => {
+export const chat_systemMessage = ({ workspaceName, workspaceFolders, openedURIs, activeURI, persistentTerminalIDs, directoryStr, chatMode: mode, mcpTools, includeXMLToolDefinitions, useAIContext = true, userHomeDir }: { workspaceName?: string, workspaceFolders: string[], directoryStr: string, openedURIs: string[], activeURI: string | undefined, persistentTerminalIDs: string[], chatMode: ChatMode, mcpTools: InternalToolInfo[] | undefined, includeXMLToolDefinitions: boolean, useAIContext?: boolean, userHomeDir?: string }) => {
 	const header = (`You are an expert coding ${mode === 'agent' ? 'agent' : 'assistant'} whose job is \
 ${mode === 'agent' ? `to help the user develop, run, and make changes to their codebase.`
 			: mode === 'gather' ? `to search, understand, and reference files in the user's codebase.`
 				: mode === 'normal' ? `to assist the user with their coding tasks.`
 					: ''}
-You will be given instructions to follow from the user, and you may also be given a list of files that the user has specifically selected for context, \`SELECTIONS\`.
+${useAIContext
+			? `The user's message will include AI-selected relevant code context based on semantic search of their codebase. This context is precisely chosen to be relevant to their query.`
+			: `You will be given instructions to follow from the user, and you may also be given a list of files that the user has specifically selected for context, \`SELECTIONS\`.`}
 Please assist the user with their query.`)
 
 
 
+	// Determine default working directory
+	const defaultWorkingDir = workspaceFolders.length > 0
+		? workspaceFolders[0]
+		: (userHomeDir || '~');
+
+	const workingDirNote = workspaceFolders.length > 0
+		? '(When creating files or running commands without specifying a path, use this directory)'
+		: '(No workspace is open, so this defaults to the user\'s home directory. Files created here will be in the home directory.)';
+
 	const sysInfo = (`Here is the user's system information:
 <system_info>
-- ${os}
+- Operating System: ${os}
+
+- Workspace: ${workspaceName || 'Workspace'}
 
 - The user's workspace contains these folders:
 ${workspaceFolders.join('\n') || 'NO FOLDERS OPEN'}
 
+- Default working directory: ${defaultWorkingDir}
+  ${workingDirNote}
+
 - Active file:
 ${activeURI}
 
-- Open files:
-${openedURIs.join('\n') || 'NO OPENED FILES'}${''/* separator */}${mode === 'agent' && persistentTerminalIDs.length !== 0 ? `
+- Recently opened files:
+${openedURIs.slice(0, 5).join('\n') || 'NONE'}${openedURIs.length > 5 ? `\n... and ${openedURIs.length - 5} more` : ''}${''/* separator */}${mode === 'agent' && persistentTerminalIDs.length !== 0 ? `
 
 - Persistent terminal IDs available for you to run commands in: ${persistentTerminalIDs.join(', ')}` : ''}
 </system_info>`)
 
 
-	const fsInfo = (`Here is an overview of the user's file system:
+	// Only include full directory structure if AI context is disabled or in agent/gather mode
+	const fsInfo = (mode === 'agent' || mode === 'gather' || !useAIContext) ? (`Here is an overview of the user's file system:
 <files_overview>
 ${directoryStr}
-</files_overview>`)
+</files_overview>`) : (`The user's codebase structure is available through AI-powered context retrieval. Relevant files and code will be provided automatically based on the query context.`)
 
 
 	const toolDefinitions = includeXMLToolDefinitions ? systemToolsXMLPrompt(mode, mcpTools) : null
@@ -473,7 +499,11 @@ ${directoryStr}
 		details.push(`Many tools only work if the user has a workspace open.`)
 	}
 	else {
-		details.push(`You're allowed to ask the user for more context like file contents or specifications. If this comes up, tell them to reference files and folders by typing @.`)
+		if (useAIContext) {
+			details.push(`The user's message includes AI-selected relevant code context. This context is semantically chosen based on their query and current workspace state. You should prioritize this context over asking for additional files.`)
+		} else {
+			details.push(`You're allowed to ask the user for more context like file contents or specifications. If this comes up, tell them to reference files and folders by typing @.`)
+		}
 	}
 
 	if (mode === 'agent') {
@@ -482,6 +512,7 @@ ${directoryStr}
 		details.push(`You will OFTEN need to gather context before making a change. Do not immediately make a change unless you have ALL relevant context.`)
 		details.push(`ALWAYS have maximal certainty in a change BEFORE you make it. If you need more information about a file, variable, function, or type, you should inspect it, search it, or take all required actions to maximize your certainty that your change is correct.`)
 		details.push(`NEVER modify a file outside the user's workspace without permission from the user.`)
+		details.push(`When creating new projects or files, ALWAYS use the workspace directory as the base. For example, when the user says "create an app", create it as "my-app/" within the workspace, not at the system root "/".`)
 	}
 
 	if (mode === 'gather') {

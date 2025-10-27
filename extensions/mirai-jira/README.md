@@ -16,6 +16,7 @@ Seamlessly integrate Jira issues into your Mirai workflow with AI-powered analys
 - Create comprehensive test cases
 - Get implementation suggestions and best practices
 - Sprint analysis and planning assistance
+- **🎨 Design with AI** - Generate design documents from Confluence templates and knowledge
 
 💬 **Chat Integration**
 - Send issues directly to Mirai chat

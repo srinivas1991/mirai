@@ -1,0 +1,2015 @@
+<h1>Void/Mirai Editor - Complete Architecture Documentation</h1>
+<p><strong>Version:</strong> 1.4.9 (Release 0044)
+<strong>Based on:</strong> VSCode OSS Fork
+<strong>Purpose:</strong> Open-source AI-powered code editor (Cursor alternative)</p>
+<hr>
+<h2>Table of Contents</h2>
+<ol>
+<li><a href="#executive-overview">Executive Overview</a></li>
+<li><a href="#high-level-architecture">High-Level Architecture</a></li>
+<li><a href="#repository-structure">Repository Structure</a></li>
+<li><a href="#core-ai-architecture">Core AI Architecture</a></li>
+<li><a href="#process-architecture">Process Architecture</a></li>
+<li><a href="#ai-message-flow">AI Message Flow</a></li>
+<li><a href="#service-architecture">Service Architecture</a></li>
+<li><a href="#extension-system">Extension System</a></li>
+<li><a href="#build-system">Build System</a></li>
+<li><a href="#key-components-deep-dive">Key Components Deep Dive</a></li>
+</ol>
+<hr>
+<h2>Executive Overview</h2>
+<p>Void (branded as &quot;Mirai&quot;) is a production-grade, open-source AI code editor built as a fork of Microsoft's VSCode. It provides:</p>
+<ul>
+<li>🤖 <strong>Multi-Provider AI Integration</strong>: OpenAI, Anthropic, Google, Mistral, Groq, Ollama, and more</li>
+<li>🛠️ <strong>AI Tool Calling</strong>: File operations, code search, terminal commands, Git integration</li>
+<li>⚡ <strong>Smart Code Editing</strong>: Fast Apply (search/replace) and Slow Apply (full rewrites)</li>
+<li>🔌 <strong>MCP Support</strong>: Model Context Protocol for extensibility</li>
+<li>🎯 <strong>Vector DB Integration</strong>: Semantic code search and context retrieval</li>
+<li>💬 <strong>Multi-threaded Chat</strong>: Conversation management with full context</li>
+</ul>
+<p><strong>Key Metrics:</strong></p>
+<ul>
+<li>📊 1M+ lines of code</li>
+<li>🔧 70+ workbench services</li>
+<li>🤖 100+ supported AI models</li>
+<li>🌐 10+ AI providers</li>
+<li>📦 100+ built-in extensions</li>
+<li>🔤 60+ programming languages</li>
+</ul>
+<hr>
+<h2>High-Level Architecture</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Void/Mirai Editor&quot;
+        subgraph &quot;VSCode Foundation&quot;
+            A[Monaco Editor] --&gt; B[Workbench Shell]
+            B --&gt; C[Platform Services]
+            C --&gt; D[Base Utilities]
+        end
+
+        subgraph &quot;AI Layer&quot;
+            E[Void Contrib] --&gt; F[AI Services]
+            F --&gt; G[LLM Integration]
+            G --&gt; H[Tool System]
+        end
+
+        subgraph &quot;Extensions&quot;
+            I[Built-in Extensions]
+            J[Language Features]
+            K[Mirai Extensions]
+        end
+
+        B -.-&gt; E
+        E --&gt; I
+    end
+
+    subgraph &quot;External Services&quot;
+        L[OpenAI]
+        M[Anthropic]
+        N[Google AI]
+        O[Ollama Local]
+        P[MCP Servers]
+    end
+
+    G --&gt; L
+    G --&gt; M
+    G --&gt; N
+    G --&gt; O
+    H --&gt; P
+
+    style E fill:#ff6b6b
+    style F fill:#ff6b6b
+    style G fill:#ff6b6b
+    style H fill:#ff6b6b
+</code></pre>
+<hr>
+<h2>Repository Structure</h2>
+<pre><code class="language-mermaid">graph LR
+    subgraph &quot;Repository Root&quot;
+        A[/src/vs/] --&gt; B[base/]
+        A --&gt; C[platform/]
+        A --&gt; D[editor/]
+        A --&gt; E[workbench/]
+
+        E --&gt; F[browser/]
+        E --&gt; G[services/]
+        E --&gt; H[contrib/]
+
+        H --&gt; I[void/]
+        H --&gt; J[files/]
+        H --&gt; K[terminal/]
+        H --&gt; L[debug/]
+
+        I --&gt; M[browser/]
+        I --&gt; N[common/]
+        I --&gt; O[electron-main/]
+
+        ROOT[/] --&gt; P[extensions/]
+        ROOT --&gt; Q[build/]
+        ROOT --&gt; R[cli/]
+        ROOT --&gt; S[test/]
+    end
+
+    style I fill:#4ecdc4
+    style M fill:#ffe66d
+    style N fill:#ffe66d
+    style O fill:#ffe66d
+</code></pre>
+<h3>Directory Breakdown</h3>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Purpose</th>
+<th>Files</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/src/vs/base/</code></td>
+<td>Foundation utilities, DOM helpers, async primitives</td>
+<td>464 files</td>
+</tr>
+<tr>
+<td><code>/src/vs/platform/</code></td>
+<td>Cross-platform services (file system, IPC, telemetry)</td>
+<td>635 files</td>
+</tr>
+<tr>
+<td><code>/src/vs/editor/</code></td>
+<td>Monaco Editor core</td>
+<td>1,130 files</td>
+</tr>
+<tr>
+<td><code>/src/vs/workbench/</code></td>
+<td>Application shell and features</td>
+<td>2,988 files</td>
+</tr>
+<tr>
+<td><code>/src/vs/workbench/contrib/void/</code></td>
+<td><strong>🎯 Void AI features</strong></td>
+<td>150+ files</td>
+</tr>
+<tr>
+<td><code>/src/vs/workbench/services/</code></td>
+<td>Workbench-level services</td>
+<td>624 files</td>
+</tr>
+<tr>
+<td><code>/extensions/</code></td>
+<td>Built-in and custom extensions</td>
+<td>100+ extensions</td>
+</tr>
+<tr>
+<td><code>/build/</code></td>
+<td>Build system and tooling</td>
+<td>200+ files</td>
+</tr>
+<tr>
+<td><code>/cli/</code></td>
+<td>Rust-based CLI</td>
+<td>67 Rust files</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Core AI Architecture</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Void AI System (/src/vs/workbench/contrib/void/)&quot;
+        subgraph &quot;Browser Process (UI)&quot;
+            A1[sidebarPane.ts&lt;br/&gt;Chat Interface]
+            A2[editCodeService.ts&lt;br/&gt;Code Editing]
+            A3[autocompleteService.ts&lt;br/&gt;AI Completions]
+            A4[toolsService.ts&lt;br/&gt;Tool Orchestrator]
+            A5[chatThreadService.ts&lt;br/&gt;Conversation Manager]
+            A6[React Components&lt;br/&gt;UI Layer]
+        end
+
+        subgraph &quot;Common (Shared)&quot;
+            B1[sendLLMMessageService.ts&lt;br/&gt;LLM Abstraction]
+            B2[modelCapabilities.ts&lt;br/&gt;100+ Model Configs]
+            B3[toolsServiceTypes.ts&lt;br/&gt;Tool Definitions]
+            B4[mcpService.ts&lt;br/&gt;MCP Integration]
+            B5[voidSettingsService.ts&lt;br/&gt;Settings Manager]
+            B6[prompts.ts&lt;br/&gt;System Prompts]
+        end
+
+        subgraph &quot;Electron Main (Node.js)&quot;
+            C1[sendLLMMessage.ts&lt;br/&gt;Provider Implementations]
+            C2[mcpChannel.ts&lt;br/&gt;MCP IPC Channel]
+            C3[voidSCMMainService.ts&lt;br/&gt;Git Integration]
+        end
+    end
+
+    A1 --&gt; A5
+    A5 --&gt; B1
+    A2 --&gt; B1
+    A3 --&gt; B1
+    A4 --&gt; B3
+    B1 --&gt; C1
+    A4 --&gt; C2
+    B4 --&gt; C2
+
+    C1 --&gt; D[AI Providers&lt;br/&gt;OpenAI, Anthropic, etc.]
+    C2 --&gt; E[MCP Servers&lt;br/&gt;External Tools]
+
+    A6 -.-&gt; A1
+    A6 -.-&gt; A2
+
+    style A1 fill:#ff6b6b
+    style A2 fill:#ff6b6b
+    style A4 fill:#ff6b6b
+    style B1 fill:#4ecdc4
+    style B2 fill:#4ecdc4
+    style C1 fill:#95e1d3
+</code></pre>
+<h3>Key Components</h3>
+<h4>1. Browser Process Components</h4>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>File</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Sidebar</strong></td>
+<td><code>sidebarPane.ts</code></td>
+<td>Main chat interface, thread management</td>
+</tr>
+<tr>
+<td><strong>Code Editor</strong></td>
+<td><code>editCodeService.ts</code></td>
+<td>Fast/Slow Apply, diff visualization</td>
+</tr>
+<tr>
+<td><strong>Autocomplete</strong></td>
+<td><code>autocompleteService.ts</code></td>
+<td>AI-powered code completion</td>
+</tr>
+<tr>
+<td><strong>Tools</strong></td>
+<td><code>toolsService.ts</code></td>
+<td>Tool execution orchestration</td>
+</tr>
+<tr>
+<td><strong>Threads</strong></td>
+<td><code>chatThreadService.ts</code></td>
+<td>Multi-conversation management</td>
+</tr>
+<tr>
+<td><strong>UI</strong></td>
+<td><code>react/</code></td>
+<td>React components (Sidebar, Settings, etc.)</td>
+</tr>
+</tbody>
+</table>
+<h4>2. Common (Shared) Components</h4>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>File</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>LLM Service</strong></td>
+<td><code>sendLLMMessageService.ts</code></td>
+<td>Unified LLM interface</td>
+</tr>
+<tr>
+<td><strong>Model DB</strong></td>
+<td><code>modelCapabilities.ts</code></td>
+<td>Model configurations (1,675 lines)</td>
+</tr>
+<tr>
+<td><strong>Tools Types</strong></td>
+<td><code>toolsServiceTypes.ts</code></td>
+<td>Tool type definitions</td>
+</tr>
+<tr>
+<td><strong>MCP Service</strong></td>
+<td><code>mcpService.ts</code></td>
+<td>Model Context Protocol</td>
+</tr>
+<tr>
+<td><strong>Settings</strong></td>
+<td><code>voidSettingsService.ts</code></td>
+<td>Configuration management</td>
+</tr>
+<tr>
+<td><strong>Prompts</strong></td>
+<td><code>prompts.ts</code></td>
+<td>System prompts (1,083 lines)</td>
+</tr>
+</tbody>
+</table>
+<h4>3. Electron Main Components</h4>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>File</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>LLM Impl</strong></td>
+<td><code>sendLLMMessage.ts</code></td>
+<td>Provider SDK integrations</td>
+</tr>
+<tr>
+<td><strong>MCP Channel</strong></td>
+<td><code>mcpChannel.ts</code></td>
+<td>IPC for MCP servers</td>
+</tr>
+<tr>
+<td><strong>SCM</strong></td>
+<td><code>voidSCMMainService.ts</code></td>
+<td>Source control operations</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Process Architecture</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Electron Application&quot;
+        subgraph &quot;Main Process (Node.js)&quot;
+            M1[sendLLMMessage.ts&lt;br/&gt;LLM API Calls]
+            M2[mcpChannel.ts&lt;br/&gt;MCP Servers]
+            M3[File System Access&lt;br/&gt;Native Operations]
+            M4[Terminal Execution]
+            M5[Git Operations]
+        end
+
+        subgraph &quot;IPC Channel (Electron)&quot;
+            IPC[ProxyResolver Pattern&lt;br/&gt;Type-Safe IPC]
+        end
+
+        subgraph &quot;Renderer Process (Chromium)&quot;
+            R1[Monaco Editor&lt;br/&gt;Code Editing]
+            R2[Workbench UI&lt;br/&gt;Sidebar, Panels]
+            R3[React Components&lt;br/&gt;Chat Interface]
+            R4[Services Layer&lt;br/&gt;Business Logic]
+            R5[No Node.js Access&lt;br/&gt;Security Sandbox]
+        end
+    end
+
+    subgraph &quot;External APIs&quot;
+        E1[OpenAI API]
+        E2[Anthropic API]
+        E3[Google AI API]
+        E4[Ollama Local]
+    end
+
+    R4 --&gt;|Request| IPC
+    IPC --&gt;|Forward| M1
+    M1 --&gt;|Response| IPC
+    IPC --&gt;|Stream| R4
+
+    M1 --&gt; E1
+    M1 --&gt; E2
+    M1 --&gt; E3
+    M1 --&gt; E4
+
+    R4 --&gt;|Tool Call| IPC
+    IPC --&gt;|Execute| M2
+    M2 --&gt;|Result| IPC
+
+    style M1 fill:#95e1d3
+    style R4 fill:#ff6b6b
+    style IPC fill:#ffe66d
+</code></pre>
+<h3>Why Multi-Process?</h3>
+<table>
+<thead>
+<tr>
+<th>Aspect</th>
+<th>Main Process</th>
+<th>Renderer Process</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Language</strong></td>
+<td>Node.js (full access)</td>
+<td>JavaScript (sandboxed)</td>
+</tr>
+<tr>
+<td><strong>Capabilities</strong></td>
+<td>File system, network, native APIs</td>
+<td>DOM, UI rendering</td>
+</tr>
+<tr>
+<td><strong>LLM Calls</strong></td>
+<td>✅ Yes (avoids CORS/CSP)</td>
+<td>❌ No (security restrictions)</td>
+</tr>
+<tr>
+<td><strong>Node Modules</strong></td>
+<td>✅ Direct import</td>
+<td>❌ Must bundle or proxy</td>
+</tr>
+<tr>
+<td><strong>Security</strong></td>
+<td>Trusted</td>
+<td>Sandboxed</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Key Design Decision:</strong>
+All LLM API calls happen in the main process to:</p>
+<ol>
+<li>Avoid CORS issues with local providers (Ollama)</li>
+<li>Bypass Content Security Policy restrictions</li>
+<li>Access Node.js libraries (SDK packages)</li>
+<li>Secure API key handling</li>
+</ol>
+<hr>
+<h2>AI Message Flow</h2>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant User
+    participant Sidebar as Sidebar UI&lt;br/&gt;(React)
+    participant Thread as chatThreadService
+    participant LLMService as sendLLMMessageService
+    participant IPC as IPC Channel
+    participant Main as sendLLMMessage.ts&lt;br/&gt;(Main Process)
+    participant Provider as AI Provider&lt;br/&gt;(OpenAI/Anthropic)
+    participant Tools as toolsService
+    participant Editor as editCodeService
+
+    User-&gt;&gt;Sidebar: Type message &amp; send
+    Sidebar-&gt;&gt;Thread: addMessage(text)
+    Thread-&gt;&gt;LLMService: sendMessage(messages, options)
+    LLMService-&gt;&gt;IPC: Proxy request to main
+    IPC-&gt;&gt;Main: Execute in main process
+    Main-&gt;&gt;Provider: HTTP/SDK call
+
+    Provider--&gt;&gt;Main: Stream response
+    Main--&gt;&gt;IPC: Forward stream
+    IPC--&gt;&gt;LLMService: Emit events
+    LLMService--&gt;&gt;Thread: Update message
+    Thread--&gt;&gt;Sidebar: Re-render
+
+    alt Tool Call Detected
+        Provider--&gt;&gt;Main: Tool call in response
+        Main--&gt;&gt;Tools: executeTool(name, args)
+
+        alt Code Edit Tool
+            Tools-&gt;&gt;Editor: applyEdit(file, changes)
+            Editor-&gt;&gt;Editor: Create DiffZone
+            Editor-&gt;&gt;Editor: Apply changes
+            Editor--&gt;&gt;Tools: Edit complete
+        end
+
+        alt File Read Tool
+            Tools-&gt;&gt;Tools: readFile(path)
+            Tools--&gt;&gt;Main: File contents
+        end
+
+        Tools--&gt;&gt;Main: Tool result
+        Main-&gt;&gt;Provider: Continue with result
+        Provider--&gt;&gt;Main: Final response
+    end
+
+    Main--&gt;&gt;Sidebar: Display complete
+</code></pre>
+<h3>Message Flow Stages</h3>
+<ol>
+<li><strong>User Input</strong> → React component captures</li>
+<li><strong>Thread Management</strong> → <code>chatThreadService</code> adds to conversation</li>
+<li><strong>LLM Request</strong> → <code>sendLLMMessageService</code> prepares request</li>
+<li><strong>IPC Transfer</strong> → Message sent to main process</li>
+<li><strong>Provider Call</strong> → SDK call to AI provider</li>
+<li><strong>Streaming Response</strong> → Real-time updates via IPC</li>
+<li><strong>Tool Execution</strong> → If tool calls detected</li>
+<li><strong>UI Update</strong> → React re-renders with response</li>
+</ol>
+<hr>
+<h2>Service Architecture</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Void AI Services&quot;
+        A[sidebarPane.ts&lt;br/&gt;Sidebar UI Service]
+        B[chatThreadService.ts&lt;br/&gt;Thread Manager]
+        C[editCodeService.ts&lt;br/&gt;Code Editor]
+        D[toolsService.ts&lt;br/&gt;Tool Orchestrator]
+        E[autocompleteService.ts&lt;br/&gt;Completions]
+        F[voidSettingsService.ts&lt;br/&gt;Configuration]
+    end
+
+    subgraph &quot;VSCode Platform Services&quot;
+        G[IFileService&lt;br/&gt;File Operations]
+        H[IEditorService&lt;br/&gt;Editor Management]
+        I[ITextModelService&lt;br/&gt;Text Models]
+        J[ICommandService&lt;br/&gt;Commands]
+        K[ITerminalService&lt;br/&gt;Terminal]
+        L[IConfigurationService&lt;br/&gt;Settings]
+    end
+
+    subgraph &quot;Custom Workbench Services&quot;
+        M[aiEngine&lt;br/&gt;AI Abstraction]
+        N[aiIndex&lt;br/&gt;Code Indexing]
+        O[aiTools&lt;br/&gt;Tool Definitions]
+        P[vectorDb&lt;br/&gt;Embeddings]
+    end
+
+    A --&gt; B
+    B --&gt; C
+    B --&gt; D
+    C --&gt; D
+    D --&gt; E
+
+    A --&gt; F
+    C --&gt; G
+    C --&gt; H
+    C --&gt; I
+    D --&gt; J
+    D --&gt; K
+
+    B --&gt; M
+    D --&gt; N
+    D --&gt; O
+    D --&gt; P
+
+    style A fill:#ff6b6b
+    style B fill:#ff6b6b
+    style C fill:#ff6b6b
+    style D fill:#ff6b6b
+</code></pre>
+<h3>Service Registration Pattern</h3>
+<pre><code class="language-typescript">// 1. Define interface
+export interface IMyService {
+  readonly _serviceBrand: undefined;
+  doSomething(): Promise&lt;void&gt;;
+}
+
+// 2. Implement service
+class MyService implements IMyService {
+  readonly _serviceBrand: undefined;
+
+  constructor(
+    @IFileService private readonly fileService: IFileService,
+    @IEditorService private readonly editorService: IEditorService
+  ) {}
+
+  async doSomething(): Promise&lt;void&gt; {
+    // Implementation
+  }
+}
+
+// 3. Register as singleton
+registerSingleton(IMyService, MyService, InstantiationType.Delayed);
+</code></pre>
+<h3>Service Dependency Graph</h3>
+<pre><code class="language-mermaid">graph LR
+    A[User Action] --&gt; B[Action/Command]
+    B --&gt; C[Service Layer]
+    C --&gt; D[Platform Services]
+    D --&gt; E[Base Utilities]
+
+    C --&gt; F[Other Services]
+    F --&gt; D
+
+    style C fill:#4ecdc4
+</code></pre>
+<hr>
+<h2>Code Editing Flow</h2>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; UserAction: User clicks Apply / Cmd+K
+
+    UserAction --&gt; DetermineMode: Check settings
+
+    DetermineMode --&gt; FastApply: Fast Apply enabled
+    DetermineMode --&gt; SlowApply: Fast Apply disabled
+
+    FastApply --&gt; PromptLLM_Fast: Send search/replace prompt
+    SlowApply --&gt; PromptLLM_Slow: Send full rewrite prompt
+
+    PromptLLM_Fast --&gt; CreateDiffZone
+    PromptLLM_Slow --&gt; CreateDiffZone
+
+    CreateDiffZone --&gt; StreamResponse: Create DiffZone on file
+
+    StreamResponse --&gt; ParseBlocks: Parse LLM output
+
+    ParseBlocks --&gt; ApplySearchReplace: If Fast Apply
+    ParseBlocks --&gt; ApplyFullRewrite: If Slow Apply
+
+    ApplySearchReplace --&gt; ComputeDiff
+    ApplyFullRewrite --&gt; ComputeDiff
+
+    ComputeDiff --&gt; ShowRedGreen: Display diff zones
+
+    ShowRedGreen --&gt; WaitApproval: User reviews
+
+    WaitApproval --&gt; Accept: User accepts
+    WaitApproval --&gt; Reject: User rejects
+    WaitApproval --&gt; AcceptAll: Accept all
+
+    Accept --&gt; ApplyToModel: Update ITextModel
+    Reject --&gt; Discard
+    AcceptAll --&gt; ApplyAllToModel
+
+    ApplyToModel --&gt; [*]
+    ApplyAllToModel --&gt; [*]
+    Discard --&gt; [*]
+</code></pre>
+<h3>Fast Apply Format</h3>
+<pre><code>&lt;&lt;&lt;&lt;&lt;&lt;&lt; ORIGINAL
+function oldCode() {
+  return 42;
+}
+=======
+function newCode() {
+  return 'updated';
+}
+&gt;&gt;&gt;&gt;&gt;&gt;&gt; UPDATED
+</code></pre>
+<h3>DiffZone Lifecycle</h3>
+<pre><code class="language-mermaid">graph LR
+    A[Create DiffZone] --&gt; B[Stream LLM]
+    B --&gt; C[Parse Blocks]
+    C --&gt; D[Compute Diffs]
+    D --&gt; E[Show Red/Green]
+    E --&gt; F[User Approval]
+    F --&gt; G[Apply/Reject]
+    G --&gt; H[Cleanup DiffZone]
+
+    style D fill:#ffe66d
+    style E fill:#4ecdc4
+</code></pre>
+<hr>
+<h2>Extension System</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Extension Architecture&quot;
+        A[Extension Host Process]
+
+        subgraph &quot;Built-in Extensions (60+)&quot;
+            B1[Language Packs&lt;br/&gt;TypeScript, Python, etc.]
+            B2[Language Features&lt;br/&gt;IntelliSense, Formatting]
+            B3[Themes&lt;br/&gt;Color Schemes]
+            B4[Debuggers&lt;br/&gt;Debug Adapters]
+        end
+
+        subgraph &quot;Mirai Custom Extensions&quot;
+            C1[mirai-jira&lt;br/&gt;Jira Integration]
+            C2[mirai-figma&lt;br/&gt;Figma Integration]
+            C3[mirai-auth&lt;br/&gt;Authentication]
+        end
+
+        subgraph &quot;Language Servers&quot;
+            D1[TypeScript Server]
+            D2[HTML Server]
+            D3[CSS Server]
+        end
+    end
+
+    A --&gt; B1
+    A --&gt; B2
+    A --&gt; C1
+    A --&gt; C2
+    B2 --&gt; D1
+    B2 --&gt; D2
+
+    style C1 fill:#ff6b6b
+    style C2 fill:#ff6b6b
+    style C3 fill:#ff6b6b
+</code></pre>
+<h3>Mirai-Jira Extension Architecture</h3>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;mirai-jira Extension&quot;
+        A[extension.ts&lt;br/&gt;Main Entry]
+        B[jiraIssueProvider.ts&lt;br/&gt;Issue Tree View]
+        C[jiraApiService.ts&lt;br/&gt;REST API Client]
+        D[jiraOAuthService.ts&lt;br/&gt;OAuth 2.0 Flow]
+        E[jiraDesignServiceMCP.ts&lt;br/&gt;MCP Server]
+        F[confluenceApiService.ts&lt;br/&gt;Confluence API]
+    end
+
+    subgraph &quot;External Services&quot;
+        G[Jira Cloud API]
+        H[Confluence API]
+        I[OAuth Provider]
+    end
+
+    A --&gt; B
+    A --&gt; C
+    A --&gt; D
+    B --&gt; C
+    C --&gt; D
+    D --&gt; I
+    C --&gt; G
+    E --&gt; C
+    F --&gt; H
+
+    style E fill:#4ecdc4
+</code></pre>
+<h3>Extension Contribution Points</h3>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Purpose</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Commands</strong></td>
+<td>Register executable commands</td>
+<td>&quot;Create Jira Issue&quot;</td>
+</tr>
+<tr>
+<td><strong>Views</strong></td>
+<td>Add tree views to sidebar</td>
+<td>Issue list</td>
+</tr>
+<tr>
+<td><strong>Configuration</strong></td>
+<td>Add settings</td>
+<td>API tokens</td>
+</tr>
+<tr>
+<td><strong>Languages</strong></td>
+<td>Define language support</td>
+<td>Syntax highlighting</td>
+</tr>
+<tr>
+<td><strong>Themes</strong></td>
+<td>Color schemes</td>
+<td>Mirai Dark theme</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Build System</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Build Pipeline&quot;
+        A[Source Files&lt;br/&gt;TypeScript]
+
+        B[Gulp Tasks]
+        B1[gulpfile.compile.js]
+        B2[gulpfile.vscode.js]
+        B3[gulpfile.extensions.js]
+
+        C[Compilation Steps]
+        C1[TypeScript → JavaScript]
+        C2[React → Bundled JS]
+        C3[CSS Processing]
+        C4[Asset Copying]
+
+        D[Output]
+        D1[/out/&lt;br/&gt;Compiled JS]
+        D2[/dist/&lt;br/&gt;Packaged App]
+    end
+
+    A --&gt; B
+    B --&gt; B1
+    B --&gt; B2
+    B --&gt; B3
+
+    B1 --&gt; C1
+    B2 --&gt; C2
+    B2 --&gt; C3
+    B3 --&gt; C4
+
+    C1 --&gt; D1
+    C2 --&gt; D1
+    C3 --&gt; D1
+    C4 --&gt; D1
+
+    D1 --&gt; D2
+
+    style B fill:#ffe66d
+    style D1 fill:#95e1d3
+</code></pre>
+<h3>Build Commands</h3>
+<pre><code class="language-bash"># Development
+npm run watch              # Watch mode (client + extensions)
+npm run watch-client       # Watch client only
+npm run watch-extensions   # Watch extensions only
+npm run buildreact         # Build React components
+
+# Compilation
+npm run compile            # Full compilation
+npm run compile-build      # Production build with mangling
+npm run compile-web        # Web version
+
+# Testing
+npm run test-browser       # Browser tests
+npm run test-node          # Node tests
+npm run smoketest          # Integration tests
+</code></pre>
+<h3>React Build Process</h3>
+<pre><code class="language-mermaid">graph LR
+    A[React Source&lt;br/&gt;/react/src/] --&gt; B[build.js&lt;br/&gt;esbuild]
+    B --&gt; C[Bundle JS&lt;br/&gt;with Tailwind]
+    C --&gt; D[/react/out/&lt;br/&gt;index.js]
+    D --&gt; E[Loaded by&lt;br/&gt;Webview]
+
+    style B fill:#4ecdc4
+</code></pre>
+<p><strong>Key Points:</strong></p>
+<ul>
+<li>Uses <code>esbuild</code> (not webpack) for speed</li>
+<li>Tailwind CSS bundled with <code>scope-tailwind</code></li>
+<li>Watch mode: <code>npm run watchreact</code></li>
+<li>Multiple entry points (sidebar, settings, onboarding)</li>
+</ul>
+<hr>
+<h2>Tool System Architecture</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Tool Execution Flow&quot;
+        A[LLM Requests Tool]
+        B[toolsService.executeTool]
+
+        subgraph &quot;Tool Categories&quot;
+            C1[File Tools&lt;br/&gt;read, write, search]
+            C2[Code Tools&lt;br/&gt;apply, navigate]
+            C3[Terminal Tools&lt;br/&gt;execute commands]
+            C4[Git Tools&lt;br/&gt;commit, branch]
+            C5[MCP Tools&lt;br/&gt;external services]
+        end
+
+        D[Tool Result]
+        E[Return to LLM]
+    end
+
+    A --&gt; B
+    B --&gt; C1
+    B --&gt; C2
+    B --&gt; C3
+    B --&gt; C4
+    B --&gt; C5
+
+    C1 --&gt; D
+    C2 --&gt; D
+    C3 --&gt; D
+    C4 --&gt; D
+    C5 --&gt; D
+
+    D --&gt; E
+    E -.-&gt; A
+
+    style B fill:#ff6b6b
+</code></pre>
+<h3>Tool Types (toolsService.ts)</h3>
+<pre><code class="language-typescript">interface Tool {
+  name: string;
+  description: string;
+  parameters: JSONSchema;
+  execute: (args: any) =&gt; Promise&lt;ToolResult&gt;;
+}
+</code></pre>
+<h3>Available Tools</h3>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Tools</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>File</strong></td>
+<td><code>read_file</code>, <code>write_file</code>, <code>list_dir</code>, <code>search_files</code></td>
+<td>File system operations</td>
+</tr>
+<tr>
+<td><strong>Code</strong></td>
+<td><code>apply_edit</code>, <code>search_symbol</code>, <code>get_definition</code></td>
+<td>Code manipulation</td>
+</tr>
+<tr>
+<td><strong>Terminal</strong></td>
+<td><code>run_command</code>, <code>get_output</code></td>
+<td>Shell execution</td>
+</tr>
+<tr>
+<td><strong>Git</strong></td>
+<td><code>git_status</code>, <code>git_commit</code>, <code>git_diff</code></td>
+<td>Version control</td>
+</tr>
+<tr>
+<td><strong>MCP</strong></td>
+<td>Dynamic from MCP servers</td>
+<td>External integrations</td>
+</tr>
+</tbody>
+</table>
+<h3>Tool Execution Sequence</h3>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant LLM
+    participant toolsService
+    participant VSCodeService
+    participant FileSystem
+
+    LLM-&gt;&gt;toolsService: Call tool: read_file
+    toolsService-&gt;&gt;toolsService: Validate parameters
+    toolsService-&gt;&gt;VSCodeService: Get IFileService
+    VSCodeService-&gt;&gt;FileSystem: Read file
+    FileSystem--&gt;&gt;VSCodeService: File contents
+    VSCodeService--&gt;&gt;toolsService: Return data
+    toolsService-&gt;&gt;toolsService: Format result
+    toolsService--&gt;&gt;LLM: Tool result
+    LLM-&gt;&gt;LLM: Continue generation
+</code></pre>
+<hr>
+<h2>Model Capabilities System</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Model Configuration (modelCapabilities.ts - 1,675 lines)&quot;
+        A[Model Database]
+
+        subgraph &quot;Provider Configs&quot;
+            B1[OpenAI&lt;br/&gt;15+ models]
+            B2[Anthropic&lt;br/&gt;Claude family]
+            B3[Google&lt;br/&gt;Gemini family]
+            B4[Mistral&lt;br/&gt;Open models]
+            B5[Groq&lt;br/&gt;Fast inference]
+            B6[Ollama&lt;br/&gt;Local models]
+            B7[Others&lt;br/&gt;10+ providers]
+        end
+
+        subgraph &quot;Capabilities&quot;
+            C1[Context Window&lt;br/&gt;128K, 200K, etc.]
+            C2[Tool Support&lt;br/&gt;Function calling]
+            C3[Vision&lt;br/&gt;Image inputs]
+            C4[Max Output&lt;br/&gt;Token limits]
+            C5[Streaming&lt;br/&gt;SSE support]
+        end
+    end
+
+    A --&gt; B1
+    A --&gt; B2
+    A --&gt; B3
+    A --&gt; B4
+    A --&gt; B5
+    A --&gt; B6
+    A --&gt; B7
+
+    B1 --&gt; C1
+    B1 --&gt; C2
+    B1 --&gt; C3
+    B1 --&gt; C4
+    B1 --&gt; C5
+
+    style A fill:#4ecdc4
+</code></pre>
+<h3>Model Selection Logic</h3>
+<pre><code class="language-mermaid">graph LR
+    A[User Action] --&gt; B{Feature Type}
+    B --&gt;|Chat| C[Chat Model Config]
+    B --&gt;|Autocomplete| D[Autocomplete Model]
+    B --&gt;|Ctrl+K| E[Edit Model]
+    B --&gt;|Apply| F[Apply Model]
+
+    C --&gt; G[voidSettingsService]
+    D --&gt; G
+    E --&gt; G
+    F --&gt; G
+
+    G --&gt; H[Get Provider Config]
+    H --&gt; I[modelCapabilities.ts]
+    I --&gt; J[Return Model Capabilities]
+
+    J --&gt; K[sendLLMMessageService]
+    K --&gt; L[Execute with Model]
+
+    style G fill:#ffe66d
+    style I fill:#4ecdc4
+</code></pre>
+<hr>
+<h2>Data Flow Architecture</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;User Layer&quot;
+        A[UI Actions]
+        A1[Chat Input]
+        A2[Code Selection]
+        A3[Command Palette]
+    end
+
+    subgraph &quot;Service Layer&quot;
+        B[Business Logic]
+        B1[chatThreadService]
+        B2[editCodeService]
+        B3[toolsService]
+    end
+
+    subgraph &quot;Integration Layer&quot;
+        C[External Integrations]
+        C1[sendLLMMessageService]
+        C2[mcpService]
+        C3[voidSettingsService]
+    end
+
+    subgraph &quot;Platform Layer&quot;
+        D[VSCode Platform]
+        D1[IFileService]
+        D2[IEditorService]
+        D3[ITextModelService]
+    end
+
+    subgraph &quot;External Layer&quot;
+        E[External Services]
+        E1[AI Providers]
+        E2[MCP Servers]
+        E3[File System]
+    end
+
+    A1 --&gt; B1
+    A2 --&gt; B2
+    A3 --&gt; B3
+
+    B1 --&gt; C1
+    B2 --&gt; C1
+    B3 --&gt; C2
+
+    B1 --&gt; C3
+    B2 --&gt; C3
+
+    B2 --&gt; D1
+    B2 --&gt; D2
+    B2 --&gt; D3
+
+    C1 --&gt; E1
+    C2 --&gt; E2
+    D1 --&gt; E3
+
+    style B1 fill:#ff6b6b
+    style B2 fill:#ff6b6b
+    style C1 fill:#4ecdc4
+</code></pre>
+<hr>
+<h2>Key Components Deep Dive</h2>
+<h3>1. sendLLMMessage.ts (Main Process)</h3>
+<p><strong>Purpose:</strong> Implements actual LLM API calls for all providers</p>
+<p><strong>Location:</strong> <code>/src/vs/workbench/contrib/void/electron-main/llmMessage/sendLLMMessage.ts</code></p>
+<p><strong>Supported Providers:</strong></p>
+<ul>
+<li>OpenAI (GPT-4, GPT-4o, GPT-3.5)</li>
+<li>Anthropic (Claude 3.5 Sonnet, Opus, Haiku)</li>
+<li>Google (Gemini 1.5 Pro, Flash)</li>
+<li>Mistral (Large, Medium, Small)</li>
+<li>Groq (Fast inference)</li>
+<li>Ollama (Local models)</li>
+<li>OpenRouter (Aggregator)</li>
+<li>Together AI</li>
+<li>Azure OpenAI</li>
+<li>AWS Bedrock</li>
+</ul>
+<p><strong>Key Features:</strong></p>
+<ul>
+<li>Streaming support via Server-Sent Events</li>
+<li>Tool/function calling</li>
+<li>Token counting</li>
+<li>Error handling &amp; retries</li>
+<li>Rate limiting</li>
+</ul>
+<h3>2. toolsService.ts (Browser)</h3>
+<p><strong>Purpose:</strong> Orchestrates AI tool execution</p>
+<p><strong>Location:</strong> <code>/src/vs/workbench/contrib/void/browser/toolsService.ts</code></p>
+<p><strong>Lines:</strong> 675 lines</p>
+<p><strong>Tool Categories:</strong></p>
+<ol>
+<li><strong>File Operations</strong>: Read, write, search, list</li>
+<li><strong>Code Navigation</strong>: Find definitions, references</li>
+<li><strong>Code Editing</strong>: Apply changes, refactor</li>
+<li><strong>Terminal</strong>: Execute commands</li>
+<li><strong>Git</strong>: Status, commit, diff, branch</li>
+<li><strong>MCP</strong>: Dynamic tools from external servers</li>
+</ol>
+<p><strong>Key Methods:</strong></p>
+<pre><code class="language-typescript">executeTool(name: string, args: any): Promise&lt;ToolResult&gt;
+getAvailableTools(): Tool[]
+registerTool(tool: Tool): void
+</code></pre>
+<h3>3. editCodeService.ts (Browser)</h3>
+<p><strong>Purpose:</strong> Handles all code editing operations</p>
+<p><strong>Location:</strong> <code>/src/vs/workbench/contrib/void/browser/editCodeService.ts</code></p>
+<p><strong>Key Concepts:</strong></p>
+<ul>
+<li><strong>DiffZone</strong>: Region showing red/green diff</li>
+<li><strong>DiffArea</strong>: Generic line range tracker</li>
+<li><strong>Fast Apply</strong>: Search/replace blocks</li>
+<li><strong>Slow Apply</strong>: Full file rewrite</li>
+<li><strong>Streaming Edits</strong>: Real-time diff updates</li>
+</ul>
+<p><strong>Workflow:</strong></p>
+<pre><code class="language-mermaid">graph LR
+    A[Create DiffZone] --&gt; B[Stream LLM]
+    B --&gt; C[Parse Response]
+    C --&gt; D[Apply to Model]
+    D --&gt; E[Show Diff]
+    E --&gt; F[Wait Approval]
+    F --&gt; G[Commit/Reject]
+</code></pre>
+<h3>4. modelCapabilities.ts (Common)</h3>
+<p><strong>Purpose:</strong> Central database of model configurations</p>
+<p><strong>Location:</strong> <code>/src/vs/workbench/contrib/void/common/modelCapabilities.ts</code></p>
+<p><strong>Lines:</strong> 1,675 lines</p>
+<p><strong>Structure:</strong></p>
+<pre><code class="language-typescript">interface ModelCapability {
+  provider: string;
+  model: string;
+  contextWindow: number;
+  maxOutput: number;
+  supportsTools: boolean;
+  supportsVision: boolean;
+  supportsStreaming: boolean;
+  pricing?: { input: number; output: number };
+}
+</code></pre>
+<p><strong>Why Important:</strong></p>
+<ul>
+<li>Determines which features are available</li>
+<li>Validates token limits</li>
+<li>Enables smart model selection</li>
+<li>Supports 100+ models across 10+ providers</li>
+</ul>
+<h3>5. chatThreadService.ts (Browser)</h3>
+<p><strong>Purpose:</strong> Manages conversation threads</p>
+<p><strong>Location:</strong> <code>/src/vs/workbench/contrib/void/browser/chatThreadService.ts</code></p>
+<p><strong>Features:</strong></p>
+<ul>
+<li>Multi-thread support</li>
+<li>Message history persistence</li>
+<li>Context management</li>
+<li>Thread switching</li>
+<li>Auto-save</li>
+</ul>
+<p><strong>Data Structure:</strong></p>
+<pre><code class="language-typescript">interface Thread {
+  id: string;
+  name: string;
+  messages: Message[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface Message {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  toolCalls?: ToolCall[];
+  timestamp: Date;
+}
+</code></pre>
+<h3>6. prompts.ts (Common)</h3>
+<p><strong>Purpose:</strong> System prompts and instructions</p>
+<p><strong>Location:</strong> <code>/src/vs/workbench/contrib/void/common/prompt/prompts.ts</code></p>
+<p><strong>Lines:</strong> 1,083 lines</p>
+<p><strong>Prompt Types:</strong></p>
+<ol>
+<li><strong>System Prompt</strong>: Base instructions for AI</li>
+<li><strong>Tool Prompts</strong>: Instructions for each tool</li>
+<li><strong>Fast Apply Prompt</strong>: Search/replace format</li>
+<li><strong>Slow Apply Prompt</strong>: Full rewrite format</li>
+<li><strong>Context Prompts</strong>: How to use provided context</li>
+</ol>
+<hr>
+<h2>VSCode Core Concepts</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;VSCode Architecture&quot;
+        A[Workbench&lt;br/&gt;Main Shell]
+
+        subgraph &quot;Parts&quot;
+            B1[Editor Part&lt;br/&gt;Code Editors]
+            B2[Sidebar Part&lt;br/&gt;File Explorer]
+            B3[Panel Part&lt;br/&gt;Terminal, Output]
+            B4[Statusbar Part]
+            B5[Titlebar Part]
+        end
+
+        subgraph &quot;Editors&quot;
+            C1[ICodeEditor&lt;br/&gt;Visual Instance]
+            C2[ITextModel&lt;br/&gt;File Content]
+            C3[URI&lt;br/&gt;File Path]
+        end
+
+        subgraph &quot;Services&quot;
+            D1[File Service]
+            D2[Editor Service]
+            D3[Configuration]
+            D4[Commands]
+        end
+    end
+
+    A --&gt; B1
+    A --&gt; B2
+    A --&gt; B3
+    A --&gt; B4
+    A --&gt; B5
+
+    B1 --&gt; C1
+    C1 --&gt; C2
+    C2 --&gt; C3
+
+    A --&gt; D1
+    A --&gt; D2
+    A --&gt; D3
+    A --&gt; D4
+
+    style A fill:#ffe66d
+</code></pre>
+<h3>Key Concepts</h3>
+<table>
+<thead>
+<tr>
+<th>Concept</th>
+<th>Description</th>
+<th>Type</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Editor</strong></td>
+<td>Visual editor instance (what you see)</td>
+<td><code>ICodeEditor</code></td>
+</tr>
+<tr>
+<td><strong>Model</strong></td>
+<td>In-memory file representation</td>
+<td><code>ITextModel</code></td>
+</tr>
+<tr>
+<td><strong>URI</strong></td>
+<td>File path/identifier</td>
+<td><code>URI</code></td>
+</tr>
+<tr>
+<td><strong>Service</strong></td>
+<td>Singleton class providing functionality</td>
+<td>Interface</td>
+</tr>
+<tr>
+<td><strong>Action</strong></td>
+<td>Executable command</td>
+<td><code>Action</code></td>
+</tr>
+<tr>
+<td><strong>Contribution</strong></td>
+<td>Feature module</td>
+<td>Contribution point</td>
+</tr>
+<tr>
+<td><strong>Workbench</strong></td>
+<td>Main application shell</td>
+<td>Container</td>
+</tr>
+</tbody>
+</table>
+<h3>Editor vs Model</h3>
+<pre><code class="language-mermaid">graph LR
+    A[User Opens file.ts] --&gt; B[Create ITextModel&lt;br/&gt;Content in memory]
+    B --&gt; C[Create ICodeEditor&lt;br/&gt;Visual instance]
+
+    D[User opens file.ts&lt;br/&gt;in split view] --&gt; C
+
+    style B fill:#4ecdc4
+    style C fill:#ff6b6b
+
+    note1[One Model&lt;br/&gt;Shared Content]
+    note2[Two Editors&lt;br/&gt;Different Views]
+
+    B -.-&gt; note1
+    C -.-&gt; note2
+</code></pre>
+<hr>
+<h2>Technology Stack</h2>
+<h3>Core Technologies</h3>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Technology</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Runtime</strong></td>
+<td>Electron 34.3.2</td>
+<td>Desktop application framework</td>
+</tr>
+<tr>
+<td><strong>Editor</strong></td>
+<td>Monaco Editor</td>
+<td>Code editor component</td>
+</tr>
+<tr>
+<td><strong>Language</strong></td>
+<td>TypeScript 5.8</td>
+<td>Type-safe development</td>
+</tr>
+<tr>
+<td><strong>UI Framework</strong></td>
+<td>React 19.1</td>
+<td>UI components</td>
+</tr>
+<tr>
+<td><strong>Styling</strong></td>
+<td>Tailwind CSS 3.4</td>
+<td>Utility-first CSS</td>
+</tr>
+<tr>
+<td><strong>Build</strong></td>
+<td>Gulp + esbuild</td>
+<td>Build pipeline</td>
+</tr>
+<tr>
+<td><strong>CLI</strong></td>
+<td>Rust (Cargo)</td>
+<td>Command-line interface</td>
+</tr>
+</tbody>
+</table>
+<h3>AI &amp; ML Libraries</h3>
+<table>
+<thead>
+<tr>
+<th>Library</th>
+<th>Purpose</th>
+<th>Version</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@anthropic-ai/sdk</code></td>
+<td>Anthropic API</td>
+<td>0.40.0</td>
+</tr>
+<tr>
+<td><code>openai</code></td>
+<td>OpenAI API</td>
+<td>4.96.0</td>
+</tr>
+<tr>
+<td><code>@google/genai</code></td>
+<td>Google AI</td>
+<td>0.13.0</td>
+</tr>
+<tr>
+<td><code>@mistralai/mistralai</code></td>
+<td>Mistral API</td>
+<td>1.6.0</td>
+</tr>
+<tr>
+<td><code>ollama</code></td>
+<td>Local models</td>
+<td>0.5.15</td>
+</tr>
+<tr>
+<td><code>groq-sdk</code></td>
+<td>Groq API</td>
+<td>0.20.1</td>
+</tr>
+<tr>
+<td><code>@modelcontextprotocol/sdk</code></td>
+<td>MCP</td>
+<td>1.11.2</td>
+</tr>
+</tbody>
+</table>
+<h3>Development Tools</h3>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>eslint</strong></td>
+<td>Code linting</td>
+</tr>
+<tr>
+<td><strong>stylelint</strong></td>
+<td>CSS linting</td>
+</tr>
+<tr>
+<td><strong>playwright</strong></td>
+<td>E2E testing</td>
+</tr>
+<tr>
+<td><strong>mocha</strong></td>
+<td>Unit testing</td>
+</tr>
+<tr>
+<td><strong>webpack</strong></td>
+<td>Module bundling</td>
+</tr>
+<tr>
+<td><strong>typescript-eslint</strong></td>
+<td>TS linting</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Configuration Files</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Configuration Hierarchy&quot;
+        A[product.json&lt;br/&gt;Product Branding]
+        B[package.json&lt;br/&gt;Dependencies]
+        C[tsconfig.json&lt;br/&gt;TypeScript Config]
+        D[gulpfile.js&lt;br/&gt;Build Tasks]
+        E[.vscode/mcp.json&lt;br/&gt;MCP Servers]
+
+        F[User Settings&lt;br/&gt;~/.mirai-editor/]
+        G[Workspace Settings&lt;br/&gt;.vscode/settings.json]
+    end
+
+    A --&gt; H[Final Configuration]
+    B --&gt; H
+    C --&gt; H
+    D --&gt; H
+    E --&gt; H
+    F --&gt; H
+    G --&gt; H
+
+    style H fill:#4ecdc4
+</code></pre>
+<h3>Key Configuration Files</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>product.json</code></td>
+<td>Product metadata (name, IDs, URLs)</td>
+</tr>
+<tr>
+<td><code>package.json</code></td>
+<td>NPM dependencies and scripts</td>
+</tr>
+<tr>
+<td><code>tsconfig.json</code></td>
+<td>TypeScript compiler options</td>
+</tr>
+<tr>
+<td><code>eslint.config.js</code></td>
+<td>Linting rules</td>
+</tr>
+<tr>
+<td><code>gulpfile.js</code></td>
+<td>Build pipeline entry point</td>
+</tr>
+<tr>
+<td><code>.vscode/mcp.json</code></td>
+<td>MCP server configurations</td>
+</tr>
+<tr>
+<td><code>mirai-extensions.code-workspace</code></td>
+<td>Multi-root workspace</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Performance &amp; Optimization</h2>
+<h3>Build Performance</h3>
+<pre><code class="language-mermaid">graph LR
+    A[Source Change] --&gt; B{Watch Mode?}
+    B --&gt;|Yes| C[Incremental Build]
+    B --&gt;|No| D[Full Build]
+
+    C --&gt; E[Update Only Changed]
+    D --&gt; F[Rebuild Everything]
+
+    E --&gt; G[Fast Reload&lt;br/&gt;~2-5 seconds]
+    F --&gt; H[Slow Reload&lt;br/&gt;~30-60 seconds]
+
+    style C fill:#95e1d3
+    style G fill:#95e1d3
+</code></pre>
+<p><strong>Optimization Strategies:</strong></p>
+<ol>
+<li><strong>Incremental compilation</strong>: Only rebuild changed files</li>
+<li><strong>Code splitting</strong>: Separate vendor bundles</li>
+<li><strong>Lazy loading</strong>: Load extensions on demand</li>
+<li><strong>Watch mode</strong>: Continuous incremental builds</li>
+<li><strong>Source maps</strong>: Fast debugging without rebuild</li>
+</ol>
+<h3>Runtime Performance</h3>
+<p><strong>Memory Management:</strong></p>
+<ul>
+<li>Dispose patterns for cleanup</li>
+<li>Lazy service instantiation</li>
+<li>Model sharing across editors</li>
+<li>Efficient event emitters</li>
+</ul>
+<p><strong>LLM Streaming:</strong></p>
+<ul>
+<li>Server-Sent Events for real-time updates</li>
+<li>Incremental rendering</li>
+<li>Token-by-token processing</li>
+<li>Cancel tokens for abort</li>
+</ul>
+<hr>
+<h2>Security &amp; Privacy</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Security Layers&quot;
+        A[User Data]
+
+        B[Local Processing&lt;br/&gt;No data retention]
+
+        C[Direct API Calls&lt;br/&gt;No proxy]
+
+        D[Secure Storage&lt;br/&gt;OS Keychain]
+
+        E[Sandboxed Renderer&lt;br/&gt;Limited access]
+
+        F[Trusted Main Process&lt;br/&gt;API keys protected]
+    end
+
+    A --&gt; B
+    B --&gt; C
+    C --&gt; D
+
+    A --&gt; E
+    E --&gt; F
+    F --&gt; D
+
+    style D fill:#95e1d3
+    style F fill:#95e1d3
+</code></pre>
+<h3>Security Features</h3>
+<ol>
+<li><strong>No Data Retention</strong>: Messages sent directly to providers</li>
+<li><strong>Local-First</strong>: Option to use Ollama (fully local)</li>
+<li><strong>API Key Storage</strong>: OS-level secure storage</li>
+<li><strong>Sandboxed Renderer</strong>: Chromium security model</li>
+<li><strong>Process Isolation</strong>: Main/renderer separation</li>
+<li><strong>HTTPS Only</strong>: All API calls encrypted</li>
+</ol>
+<hr>
+<h2>Deployment &amp; Distribution</h2>
+<pre><code class="language-mermaid">graph TB
+    A[Source Code] --&gt; B[Build Process]
+
+    B --&gt; C[Compile TypeScript]
+    B --&gt; D[Bundle Extensions]
+    B --&gt; E[Package Assets]
+
+    C --&gt; F[Minify &amp; Mangle]
+    D --&gt; F
+    E --&gt; F
+
+    F --&gt; G{Platform}
+
+    G --&gt;|macOS| H[.dmg / .app]
+    G --&gt;|Windows| I[.exe / .msi]
+    G --&gt;|Linux| J[.deb / .rpm / AppImage]
+
+    H --&gt; K[Code Signing]
+    I --&gt; K
+    J --&gt; K
+
+    K --&gt; L[Distribution]
+
+    style F fill:#ffe66d
+    style K fill:#95e1d3
+</code></pre>
+<h3>Build Artifacts</h3>
+<table>
+<thead>
+<tr>
+<th>Platform</th>
+<th>Formats</th>
+<th>Location</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>macOS</strong></td>
+<td>.dmg, .app</td>
+<td><code>/dist/mac/</code></td>
+</tr>
+<tr>
+<td><strong>Windows</strong></td>
+<td>.exe, .msi</td>
+<td><code>/dist/win/</code></td>
+</tr>
+<tr>
+<td><strong>Linux</strong></td>
+<td>.deb, .rpm, AppImage</td>
+<td><code>/dist/linux/</code></td>
+</tr>
+</tbody>
+</table>
+<h3>CI/CD Pipeline</h3>
+<p>Located in <code>/build/azure-pipelines/</code>:</p>
+<ul>
+<li>Automated builds</li>
+<li>Cross-platform compilation</li>
+<li>Testing (unit, integration, smoke)</li>
+<li>Code signing</li>
+<li>Release automation</li>
+</ul>
+<hr>
+<h2>Development Workflow</h2>
+<pre><code class="language-mermaid">graph TB
+    A[Clone Repository] --&gt; B[Install Dependencies]
+    B --&gt; C[npm install]
+
+    C --&gt; D{Development Task}
+
+    D --&gt;|Core Dev| E[npm run watch]
+    D --&gt;|React Dev| F[npm run watchreact]
+    D --&gt;|Extension Dev| G[npm run watch-extensions]
+
+    E --&gt; H[Run Application&lt;br/&gt;./scripts/code.sh]
+    F --&gt; H
+    G --&gt; H
+
+    H --&gt; I[Test Changes]
+
+    I --&gt; J{Tests Pass?}
+    J --&gt;|No| K[Fix Issues]
+    J --&gt;|Yes| L[Create PR]
+
+    K --&gt; I
+
+    style H fill:#4ecdc4
+</code></pre>
+<h3>Quick Start</h3>
+<pre><code class="language-bash"># 1. Clone &amp; Install
+git clone https://github.com/voideditor/void.git
+cd void
+npm install
+
+# 2. Build React components
+npm run buildreact
+
+# 3. Start watch mode
+npm run watch
+
+# 4. In new terminal, run app
+./scripts/code.sh
+
+# 5. (Optional) Watch React separately
+npm run watchreact
+</code></pre>
+<h3>Common Commands</h3>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>npm run watch</code></td>
+<td>Watch core + extensions</td>
+</tr>
+<tr>
+<td><code>npm run watchreact</code></td>
+<td>Watch React components</td>
+</tr>
+<tr>
+<td><code>npm run compile</code></td>
+<td>Full compilation</td>
+</tr>
+<tr>
+<td><code>npm run test-node</code></td>
+<td>Run Node tests</td>
+</tr>
+<tr>
+<td><code>npm run test-browser</code></td>
+<td>Run browser tests</td>
+</tr>
+<tr>
+<td><code>npm run smoketest</code></td>
+<td>Integration tests</td>
+</tr>
+<tr>
+<td><code>./scripts/code.sh</code></td>
+<td>Launch development build</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Testing Architecture</h2>
+<pre><code class="language-mermaid">graph TB
+    subgraph &quot;Test Layers&quot;
+        A[Unit Tests&lt;br/&gt;Mocha]
+        B[Browser Tests&lt;br/&gt;Playwright]
+        C[Integration Tests&lt;br/&gt;Smoke Tests]
+        D[Extension Tests&lt;br/&gt;vscode-test]
+    end
+
+    subgraph &quot;Test Targets&quot;
+        E[Core Services]
+        F[UI Components]
+        G[LLM Integration]
+        H[File Operations]
+    end
+
+    A --&gt; E
+    B --&gt; F
+    C --&gt; G
+    D --&gt; H
+
+    style A fill:#ffe66d
+    style B fill:#ffe66d
+    style C fill:#ffe66d
+</code></pre>
+<h3>Test Structure</h3>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Framework</th>
+<th>Location</th>
+<th>Command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Unit</strong></td>
+<td>Mocha</td>
+<td><code>/test/unit/node/</code></td>
+<td><code>npm run test-node</code></td>
+</tr>
+<tr>
+<td><strong>Browser</strong></td>
+<td>Playwright</td>
+<td><code>/test/unit/browser/</code></td>
+<td><code>npm run test-browser</code></td>
+</tr>
+<tr>
+<td><strong>Integration</strong></td>
+<td>Custom</td>
+<td><code>/test/smoke/</code></td>
+<td><code>npm run smoketest</code></td>
+</tr>
+<tr>
+<td><strong>Extensions</strong></td>
+<td>vscode-test</td>
+<td>Extension dirs</td>
+<td><code>npm run test-extension</code></td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Troubleshooting Guide</h2>
+<h3>Common Issues</h3>
+<table>
+<thead>
+<tr>
+<th>Issue</th>
+<th>Solution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Build fails</strong></td>
+<td>Run <code>npm install</code> again, check Node version</td>
+</tr>
+<tr>
+<td><strong>React not updating</strong></td>
+<td>Run <code>npm run buildreact</code> manually</td>
+</tr>
+<tr>
+<td><strong>Extension not loading</strong></td>
+<td>Check <code>extensions/</code> compilation</td>
+</tr>
+<tr>
+<td><strong>LLM calls fail</strong></td>
+<td>Verify API keys in settings</td>
+</tr>
+<tr>
+<td><strong>MCP server errors</strong></td>
+<td>Check <code>.vscode/mcp.json</code> config</td>
+</tr>
+<tr>
+<td><strong>Watch mode not working</strong></td>
+<td>Kill all watch processes, restart</td>
+</tr>
+</tbody>
+</table>
+<h3>Debug Mode</h3>
+<pre><code class="language-bash"># Launch with DevTools open
+./scripts/code.sh --inspect-brk
+
+# Launch with specific extension path
+./scripts/code.sh --extensionDevelopmentPath=/path/to/ext
+
+# Launch with verbose logging
+./scripts/code.sh --verbose
+</code></pre>
+<hr>
+<h2>Future Architecture Considerations</h2>
+<h3>Planned Enhancements</h3>
+<pre><code class="language-mermaid">graph TB
+    A[Current State] --&gt; B[Future Enhancements]
+
+    B --&gt; C1[Better MCP Integration&lt;br/&gt;More servers]
+    B --&gt; C2[Vector DB&lt;br/&gt;Enhanced search]
+    B --&gt; C3[Multi-agent&lt;br/&gt;Parallel tasks]
+    B --&gt; C4[Web Version&lt;br/&gt;Browser-based]
+    B --&gt; C5[Plugin System&lt;br/&gt;Community extensions]
+
+    style B fill:#ffe66d
+    style C1 fill:#95e1d3
+    style C2 fill:#95e1d3
+    style C3 fill:#95e1d3
+    style C4 fill:#95e1d3
+    style C5 fill:#95e1d3
+</code></pre>
+<hr>
+<h2>Resources &amp; Links</h2>
+<h3>Official Documentation</h3>
+<ul>
+<li><a href="https://github.com/microsoft/vscode/wiki/Source-Code-Organization">VSCode Source Organization</a></li>
+<li><a href="https://microsoft.github.io/monaco-editor/">Monaco Editor API</a></li>
+<li><a href="https://www.electronjs.org/docs">Electron Documentation</a></li>
+</ul>
+<h3>Void Resources</h3>
+<ul>
+<li><a href="https://github.com/voideditor/void">GitHub Repository</a></li>
+<li><a href="https://voideditor.com">Website</a></li>
+<li><a href="https://discord.gg/RSNjgaugJs">Discord Community</a></li>
+<li><a href="./HOW_TO_CONTRIBUTE.md">Contributing Guide</a></li>
+<li><a href="./VOID_CODEBASE_GUIDE.md">Codebase Guide</a></li>
+</ul>
+<h3>AI Provider Documentation</h3>
+<ul>
+<li><a href="https://platform.openai.com/docs">OpenAI API</a></li>
+<li><a href="https://docs.anthropic.com">Anthropic API</a></li>
+<li><a href="https://ai.google.dev/docs">Google AI</a></li>
+<li><a href="https://ollama.ai/docs">Ollama</a></li>
+<li><a href="https://modelcontextprotocol.io">MCP Specification</a></li>
+</ul>
+<hr>
+<h2>Appendix: File Statistics</h2>
+<h3>Source Code Distribution</h3>
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>TypeScript</th>
+<th>CSS</th>
+<th>JSON</th>
+<th>Other</th>
+<th>Total</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/src/vs/base/</code></td>
+<td>403</td>
+<td>36</td>
+<td>-</td>
+<td>25</td>
+<td>464</td>
+</tr>
+<tr>
+<td><code>/src/vs/platform/</code></td>
+<td>583</td>
+<td>-</td>
+<td>-</td>
+<td>52</td>
+<td>635</td>
+</tr>
+<tr>
+<td><code>/src/vs/editor/</code></td>
+<td>818</td>
+<td>-</td>
+<td>121</td>
+<td>191</td>
+<td>1,130</td>
+</tr>
+<tr>
+<td><code>/src/vs/workbench/</code></td>
+<td>2,620</td>
+<td>158</td>
+<td>58</td>
+<td>152</td>
+<td>2,988</td>
+</tr>
+<tr>
+<td><code>/src/vs/workbench/contrib/void/</code></td>
+<td>~150</td>
+<td>3</td>
+<td>5</td>
+<td>10</td>
+<td>~170</td>
+</tr>
+<tr>
+<td><code>/extensions/</code></td>
+<td>~1,500</td>
+<td>~50</td>
+<td>~800</td>
+<td>~1,000</td>
+<td>~3,350</td>
+</tr>
+</tbody>
+</table>
+<h3>Key File Sizes</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Lines</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>modelCapabilities.ts</code></td>
+<td>1,675</td>
+<td>Model configurations</td>
+</tr>
+<tr>
+<td><code>prompts.ts</code></td>
+<td>1,083</td>
+<td>System prompts</td>
+</tr>
+<tr>
+<td><code>toolsService.ts</code></td>
+<td>675</td>
+<td>Tool orchestration</td>
+</tr>
+<tr>
+<td><code>sendLLMMessage.ts</code></td>
+<td>189</td>
+<td>LLM implementations</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2>Glossary</h2>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Definition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Contribution</strong></td>
+<td>A feature module in VSCode architecture</td>
+</tr>
+<tr>
+<td><strong>DiffZone</strong></td>
+<td>Visual region showing code changes (red/green)</td>
+</tr>
+<tr>
+<td><strong>Editor</strong></td>
+<td>Visual instance of code editor (ICodeEditor)</td>
+</tr>
+<tr>
+<td><strong>Fast Apply</strong></td>
+<td>Search/replace based code editing</td>
+</tr>
+<tr>
+<td><strong>IPC</strong></td>
+<td>Inter-Process Communication between main/renderer</td>
+</tr>
+<tr>
+<td><strong>MCP</strong></td>
+<td>Model Context Protocol for AI extensibility</td>
+</tr>
+<tr>
+<td><strong>Model</strong></td>
+<td>In-memory representation of file (ITextModel)</td>
+</tr>
+<tr>
+<td><strong>Service</strong></td>
+<td>Singleton class providing functionality</td>
+</tr>
+<tr>
+<td><strong>Slow Apply</strong></td>
+<td>Full file rewrite code editing</td>
+</tr>
+<tr>
+<td><strong>Tool Call</strong></td>
+<td>AI invoking external functionality</td>
+</tr>
+<tr>
+<td><strong>URI</strong></td>
+<td>Universal Resource Identifier (file path)</td>
+</tr>
+<tr>
+<td><strong>Workbench</strong></td>
+<td>Main VSCode application shell</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<p><strong>Document Version:</strong> 1.0
+<strong>Last Updated:</strong> 2025-01-XX
+<strong>Maintained By:</strong> Void/Mirai Team</p>
+<hr>
+<p><em>This documentation is generated for the Void/Mirai Editor codebase. For the latest updates, visit <a href="https://github.com/voideditor/void">github.com/voideditor/void</a>.</em></p>

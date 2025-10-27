@@ -4,9 +4,28 @@
  *--------------------------------------------------------------------------------------------*/
 
 /* --- Explorer viewlet --- */
-.explorer-folders-view,
 .explorer-folders-view {
 	height: 100%;
+	overflow: hidden;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+}
+
+/* Fix for bottom clipping - ensure proper height calculation */
+.monaco-pane-view .pane > .pane-body .explorer-folders-view {
+	height: 100%;
+	overflow: hidden;
+}
+
+/* Ensure proper height for the Monaco list in explorer */
+.explorer-folders-view .monaco-list {
+	height: 100% !important;
+	flex: 1;
+}
+
+.explorer-folders-view .monaco-list > .monaco-scrollable-element {
+	height: 100% !important;
 }
 
 .explorer-folders-view .monaco-list-row {
